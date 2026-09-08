@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1
+#
+# TXST Speedtest Portal - Measurement Backend (reused LibreSpeed endpoints).
+#
+# A thin, dedicated container that serves ONLY LibreSpeed's proven raw
+# measurement endpoints on php:8-apache:
+#   - backend/garbage.php  (download byte stream)
+#   - backend/empty.php    (upload sink + ping target)
+#   - backend/getIP.php     (client IP / ISP info)
+#
+# The browser hits these directly for throughput/ping so the bandwidth-heavy
+# byte streams never pass through the TypeScript app service. The endpoints emit
+# their own CORS headers when called with `?cors` (see garbage.php/empty.php/
+# getIP.php), which the LibreSpeed client sends for cross-origin measurement.
+#
+# Config policy (Req 7.3): no application config or secrets are baked in. The
+# reused PHP endpoints read only request parameters; runtime knobs (e.g. Apache
+# port) come from the environment / orchestration, not from image contents.
+
+FROM php:8-apache
+
+# docker-php-extension-installer selects the correct packages for this PHP build.
+ADD --chmod=0755 https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
+
+# getIP.php can use the bundled offline GeoIP database (country_asn.mmdb via
+# geoip2.phar) which needs gd/iconv; install just those and clean up to keep
+# the image slim. No database (pdo_*/pgsql) extensions are needed here: the
+# measurement endpoints do not touch the Results_Database.
+RUN install-php-extensions gd iconv \
+    && rm -f /usr/src/php.tar.xz /usr/src/php.tar.xz.asc \
+    && apt-get autoremove -y \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+# LibreSpeed uploads chunks larger than PHP's stock 8M post_max_size; raise it
+# so empty.php accepts the upload probe (same tuning as stock LibreSpeed).
+COPY docker/librespeed-php.ini ${PHP_INI_DIR}/conf.d/99-librespeed.ini
+
+# Serve the reused measurement endpoints (and their helpers: getIP_util.php,
+# geoip2.phar, country_asn.mmdb) from the Apache document root under /backend,
+# matching the client's expected paths (backend/garbage.php, etc.).
+COPY backend/ /var/www/html/backend/
+
+# Run Apache as the built-in unprivileged www-data user (php:8-apache default).
+RUN chown -R www-data:www-data /var/www/html
+
+# Health check hits an endpoint that always returns 200 with no side effects.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:80/backend/empty.php || exit 1
+
+LABEL org.opencontainers.image.title="TXST Speedtest Portal - Measurement Backend"
+LABEL org.opencontainers.image.description="Reused LibreSpeed measurement endpoints (garbage.php/empty.php/getIP.php) on php:8-apache."
+LABEL org.opencontainers.image.licenses="LGPL-3.0-or-later"
+
+EXPOSE 80

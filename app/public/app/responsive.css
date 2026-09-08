@@ -1,0 +1,264 @@
+/*
+ * Responsive / mobile layout for the Live_Test_View (Task 14.6).
+ *
+ * Mobile-first: the base rules target the phone-class layout (single vertical
+ * column); the desktop two-column layout layers on at the wider breakpoint.
+ * Breakpoints mirror the pure `selectLayout` seam in src/ui/responsive.ts
+ * exactly — a phone-class breakpoint at 480px (Mobile_Viewport) and a tablet
+ * breakpoint at 768px. Requirements: 10.9, 10.10, 10.11, 10.12, 10.13.
+ *
+ * Colors are never hardcoded here: this stylesheet only handles geometry /
+ * arrangement. All color comes from the injected theme tokens
+ * (--color-primary, --color-accent, --surface-950, --surface-panel,
+ * --text-primary, --text-secondary) applied by the individual components, so
+ * the theme is identical across every layout (Req 8, 10.6) and a re-theme via
+ * env vars still takes effect on reload with no rebuild.
+ *
+ * The 14.2 live-view components are expected to use these class names; this
+ * file is the single source of responsive geometry for them and should be
+ * included alongside live-view.css:
+ *
+ *   .live-view       - the Live_Test_View root container
+ *   .phase-stepper   - phase stepper (idle baseline -> download -> upload -> completion)
+ *   .latency-ring    - animated latency ring (contains a <canvas>)
+ *   .dl-panel        - download panel
+ *   .ul-panel        - upload panel
+ *   .live-chart      - live dual-axis time-series chart (contains a <canvas>)
+ *   .tech-panel      - technical measurements panel
+ *   .tech-panel__item / .tech-panel__value - a metric cell and its value
+ *
+ * The pre-test touch targets (.pretest-input, .pretest-btn, .pretest-start)
+ * are defined in pre-test.css; this file only reinforces the >=44x44 rule so
+ * the guarantee holds even if pre-test.css load order changes (Req 10.12).
+ */
+
+/* ------------------------------------------------------------------ *
+ * Global: prevent horizontal overflow of page content (Req 10.10).
+ * ------------------------------------------------------------------ */
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* ------------------------------------------------------------------ *
+ * Base (mobile-first): single vertical column.
+ *
+ * Order (Req 10.10): phase stepper -> latency ring -> download panel ->
+ * upload panel -> live chart -> technical panel. Source order in the DOM
+ * follows this too, but `order` is set explicitly so the arrangement is
+ * guaranteed regardless of markup order.
+ * ------------------------------------------------------------------ */
+
+.live-view {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.live-view > .phase-stepper {
+  order: 1;
+}
+.live-view > .latency-ring {
+  order: 2;
+}
+.live-view > .dl-panel {
+  order: 3;
+}
+.live-view > .ul-panel {
+  order: 4;
+}
+.live-view > .live-chart {
+  order: 5;
+}
+.live-view > .tech-panel {
+  order: 6;
+}
+
+/* Every direct child fills the column and may shrink; nothing forces a
+   min-content width wider than the viewport, so there is no horizontal
+   overflow on narrow screens (Req 10.10). */
+.live-view > * {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ *
+ * Primary row (latency ring + download + upload) collapses to a single
+ * column on narrow viewports (<=768px) so the ring/download/upload stack
+ * vertically in DOM order, then returns to a three-column row on desktop
+ * (the base grid in live-view.css). Colors are untouched here (Req 10.6).
+ * ------------------------------------------------------------------ */
+
+@media (max-width: 768px) {
+  .live-primary {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Responsive visualizations: canvases scale to their container width
+ * and never overflow (Req 10.10, 10.13). The JS sets the drawing-buffer
+ * size from canvasPixelSize(containerWidth, devicePixelRatio); these
+ * rules keep the rendered box within the container.
+ * ------------------------------------------------------------------ */
+
+.latency-ring,
+.live-chart {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.latency-ring canvas,
+.live-chart canvas {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+/* The latency ring is square; cap it so it doesn't dominate tall phones. */
+.latency-ring {
+  aspect-ratio: 1 / 1;
+  max-width: 20rem;
+  margin-inline: auto;
+}
+
+.latency-ring canvas {
+  aspect-ratio: 1 / 1;
+  height: 100%;
+}
+
+/* The chart keeps its ~60s window but shrinks to the available width. */
+.live-chart {
+  aspect-ratio: 16 / 9;
+}
+
+/* ------------------------------------------------------------------ *
+ * Technical measurements panel: responsive grid that reflows so values
+ * are shown fully and are never truncated (Req 10.11). Mobile-first it
+ * is a single column; it gains columns at wider breakpoints.
+ * ------------------------------------------------------------------ */
+
+.tech-panel {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+.tech-panel__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* Values wrap rather than clip — no ellipsis / fixed width (Req 10.11). */
+.tech-panel__value {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
+/* ------------------------------------------------------------------ *
+ * Touch targets: Start control and Building/Room inputs are at
+ * least 44x44 CSS px in every layout (Req 10.12).
+ * ------------------------------------------------------------------ */
+
+.pretest-input,
+.pretest-btn,
+.pretest-start {
+  min-height: 44px;
+}
+
+.pretest-btn,
+.pretest-start {
+  min-width: 44px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Pre-test entry grid: Building + Room lay out in two columns
+ * on wider screens (pre-test.css); collapse to a single column on
+ * narrow viewports (<=768px) so fields stack vertically, inputs keep
+ * their full width (>=44px touch targets, Req 10.12) and nothing
+ * overflows horizontally (Req 10.10). Mirrors the live-view approach.
+ * ------------------------------------------------------------------ */
+
+@media (max-width: 768px) {
+  .pretest-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Tablet breakpoint (481px - 768px): still single-column stacking
+ * (Req 10.9, 10.10), but the technical panel may use two columns since
+ * there is more width, while still wrapping values.
+ * ------------------------------------------------------------------ */
+
+@media (min-width: 481px) and (max-width: 768px) {
+  .tech-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Desktop breakpoint (> 768px): symmetric two-column layout. The
+ * download and upload panels sit side by side (mirror-image); the
+ * stepper, ring, chart, and technical panel span the full width.
+ * ------------------------------------------------------------------ */
+
+@media (min-width: 769px) {
+  .live-view {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1.5rem;
+    row-gap: 1rem;
+    max-width: 1600px;
+  }
+
+  /* Full-width rows span both columns; order is normal document flow. */
+  .live-view > .phase-stepper {
+    grid-column: 1 / -1;
+  }
+
+  .live-view > .latency-ring {
+    grid-column: 1 / -1;
+  }
+
+  /* Symmetric two-column: download left, upload right. */
+  .live-view > .dl-panel {
+    grid-column: 1 / 2;
+  }
+
+  .live-view > .ul-panel {
+    grid-column: 2 / 3;
+  }
+
+  .live-view > .live-chart {
+    grid-column: 1 / -1;
+  }
+
+  .live-view > .tech-panel {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* order is irrelevant under grid placement, but reset to avoid surprises. */
+  .live-view > * {
+    order: 0;
+  }
+}

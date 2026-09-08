@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Mobile-viewport Live_Test_View harness (Task 19.3, Req 10.9-10.13).
+
+      This is a SELF-CONTAINED static harness scoped to the mobile-live e2e
+      spec. It exists so the mobile-viewport assertions can run without the
+      full Fastify server / real Speed_Test_Engine (Playwright browsers may be
+      unavailable in CI, and the measurement backend is out of scope here).
+
+      What it wires up faithfully:
+        - the TXST theme tokens injected on :root (Req 8, 10.6) so the themed
+          components read real CSS custom properties;
+        - the SHIPPING stylesheets pre-test.css + responsive.css, so the
+          mobile-first media queries (single-column stacking, no overflow,
+          responsive tech-panel grid, >=44x44 touch targets) actually apply;
+        - the SHIPPING pre-test.js, mounted onto #app, so the Start control and
+          the Building / Room / Ticket inputs are the real DOM with the real
+          .pretest-input / .pretest-start touch-target sizing (Req 10.12);
+        - the Live_Test_View DOM using the class names responsive.css targets
+          (.live-view > .phase-stepper / .latency-ring / .dl-panel / .ul-panel /
+          .live-chart / .tech-panel) so the single-column order rules apply,
+          each carrying the component data-testids used by live-view.js;
+        - a SCRIPTED engine tick (window.__harness) that emits status updates on
+          a fixed <=1s cadence, letting the spec assert the technical panel
+          keeps updating on mobile (Req 10.13) without a network backend.
+
+      The measurement VALUES are scripted, not measured; that is intentional —
+      this spec asserts responsive LAYOUT and update CADENCE, not throughput
+      fidelity (which the reused LibreSpeed endpoints own).
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TXST Speedtest - Mobile Live View Harness</title>
+
+    <!--
+      Theme tokens on :root (Req 8, 10.6). Mirrors the tokens
+      src/theme/render.ts injects (TXST maroon primary, gold accent, dark
+      command-center surfaces). responsive.css / pre-test.css only handle
+      geometry; all color comes from these variables.
+    -->
+    <style>
+      :root {
+        --color-primary: #501214;
+        --color-accent: #ffb81c;
+        --surface-950: #0b0b0d;
+        --surface-panel: #17171b;
+        --text-primary: #f5f5f7;
+        --text-secondary: #b5b5bd;
+      }
+
+      html,
+      body {
+        margin: 0;
+        background: var(--surface-950);
+        color: var(--text-primary);
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+
+      /*
+        Minimal geometry for the harness-only live-view component internals.
+        The single-column ordering, overflow control, tech-panel grid and
+        touch-target rules come from the SHIPPING responsive.css / pre-test.css
+        loaded below — this block only styles the inner readout markup so the
+        values render as visible, wrappable text (never fixed-width/clipped).
+      */
+      .latency-ring__value,
+      .bw-panel__value,
+      .tech-panel__value {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+
+      .phase-stepper__list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+
+      .bw-panel,
+      .tech-panel__item {
+        padding: 0.5rem 0.75rem;
+        background: var(--surface-panel);
+        border-radius: 0.5rem;
+      }
+    </style>
+
+    <!-- Shipping stylesheets: touch targets + full responsive geometry. -->
+    <link rel="stylesheet" href="/public/app/pre-test.css" />
+    <link rel="stylesheet" href="/public/app/responsive.css" />
+  </head>
+  <body>
+    <!--
+      #app hosts the shipping pre-test flow. data-pretest=true triggers
+      pre-test.js's DOMContentLoaded mount; optional auth mode + no ticket
+      pattern keeps Start reachable once the notice is acknowledged.
+    -->
+    <main>
+      <div
+        id="app"
+        data-pretest="true"
+        data-auth-mode="optional"
+        data-authenticated="false"
+      ></div>
+
+      <!--
+        Live_Test_View DOM using the class names responsive.css targets so the
+        mobile single-column ORDER rules apply (Req 10.10):
+          phase stepper -> latency ring -> download -> upload -> chart -> tech.
+        The DOM source order is deliberately SHUFFLED (tech first, stepper last)
+        so the spec verifies the CSS `order` property does the ordering, not the
+        markup. Each node carries the component data-testids from live-view.js.
+      -->
+      <div class="live-view" data-testid="live-view">
+        <!-- technical measurements panel (Req 10.3, 10.11) -->
+        <div class="tech-panel" data-testid="technical-panel">
+          <div class="tech-panel__item">
+            <span class="tech-panel__label">Idle latency</span>
+            <span class="tech-panel__value" data-testid="tech-idleLatencyMs"
+              >&mdash;</span
+            >
+            <span class="tech-panel__unit">ms</span>
+          </div>
+          <div class="tech-panel__item">
+            <span class="tech-panel__label">Loaded latency (avg)</span>
+            <span
+              class="tech-panel__value"
+              data-testid="tech-loadedLatencyAvgMs"
+              >&mdash;</span
+            >
+            <span class="tech-panel__unit">ms</span>
+          </div>
+          <div class="tech-panel__item">
+            <span class="tech-panel__label">Jitter</span>
+            <span class="tech-panel__value" data-testid="tech-jitterMs"
+              >&mdash;</span
+            >
+            <span class="tech-panel__unit">ms</span>
+          </div>
+          <div class="tech-panel__item">
+            <span class="tech-panel__label">Packet loss</span>
+            <span class="tech-panel__value" data-testid="tech-packetLossPct"
+              >&mdash;</span
+            >
+            <span class="tech-panel__unit">%</span>
+          </div>
+        </div>
+
+        <!-- live dual-axis chart slot (Req 10.2) -->
+        <div class="live-chart" id="live-chart" data-testid="live-chart-slot">
+          <canvas
+            class="live-chart__canvas"
+            data-testid="live-chart-canvas"
+          ></canvas>
+        </div>
+
+        <!-- symmetric upload panel (Req 10) -->
+        <div class="ul-panel bw-panel" data-testid="upload-panel">
+          <div class="bw-panel__label">Upload</div>
+          <span class="bw-panel__value" data-testid="upload-mbps">&mdash;</span>
+          <span class="bw-panel__unit">Mbps</span>
+        </div>
+
+        <!-- symmetric download panel (Req 10) -->
+        <div class="dl-panel bw-panel" data-testid="download-panel">
+          <div class="bw-panel__label">Download</div>
+          <span class="bw-panel__value" data-testid="download-mbps"
+            >&mdash;</span
+          >
+          <span class="bw-panel__unit">Mbps</span>
+        </div>
+
+        <!-- animated latency ring (Req 10.1) -->
+        <div class="latency-ring" data-testid="latency-ring">
+          <canvas
+            class="latency-ring__canvas"
+            data-testid="latency-ring-canvas"
+          ></canvas>
+          <div class="latency-ring__value" data-testid="latency-ring-value">
+            &mdash;
+          </div>
+          <div class="latency-ring__unit">ms</div>
+        </div>
+
+        <!-- phase stepper (Req 10.4) -->
+        <div class="phase-stepper" data-testid="phase-stepper">
+          <ol class="phase-stepper__list">
+            <li data-testid="step-idle-baseline">Idle baseline</li>
+            <li data-testid="step-download">Download</li>
+            <li data-testid="step-upload">Upload</li>
+            <li data-testid="step-completion">Completion</li>
+          </ol>
+        </div>
+      </div>
+    </main>
+
+    <!-- Shipping pre-test flow (Start control + inputs w/ 44x44 targets). -->
+    <script src="/public/app/pre-test.js"></script>
+
+    <!--
+      Scripted engine tick harness. Drives the technical/bandwidth/ring readouts
+      on a fixed cadence (default 500ms, <=1s per Req 10.2/10.13) so the spec can
+      assert live updates keep arriving on mobile without a network backend.
+      Exposes window.__harness for the spec to read the current tick + cadence.
+    -->
+    <script>
+      (function () {
+        'use strict';
+
+        var TICK_MS = 500; // <=1s cadence (Req 10.2, 10.13)
+
+        function q(testid) {
+          return document.querySelector('[data-testid="' + testid + '"]');
+        }
+
+        // Scripted status stream: idle baseline -> download -> upload phases,
+        // values chosen to also exercise wrapping (large, many-digit numbers).
+        function statusForTick(n) {
+          var idle = 12.34;
+          // Deliberately long/precise values so truncation would be visible.
+          var dl = 100000.0 + n; // near the top of the bandwidth range
+          var ul = 987.654 + n;
+          var jitter = 3.21 + n * 0.01;
+          var loadedDl = 45.6 + n;
+          var loadedUl = 52.7 + n;
+          var loss = Math.min(100, n * 0.5);
+          return {
+            tick: n,
+            idleLatencyMs: idle,
+            downloadMbps: dl,
+            uploadMbps: ul,
+            jitterMs: jitter,
+            loadedLatencyAvgMs: (loadedDl + loadedUl) / 2,
+            packetLossPct: loss,
+            pingMs: idle + jitter,
+          };
+        }
+
+        function render(s) {
+          setText(q('tech-idleLatencyMs'), s.idleLatencyMs.toFixed(2));
+          setText(
+            q('tech-loadedLatencyAvgMs'),
+            s.loadedLatencyAvgMs.toFixed(2),
+          );
+          setText(q('tech-jitterMs'), s.jitterMs.toFixed(2));
+          setText(q('tech-packetLossPct'), s.packetLossPct.toFixed(1));
+          setText(q('download-mbps'), s.downloadMbps.toFixed(2));
+          setText(q('upload-mbps'), s.uploadMbps.toFixed(2));
+          setText(q('latency-ring-value'), s.pingMs.toFixed(0));
+        }
+
+        function setText(node, text) {
+          if (node) node.textContent = text;
+        }
+
+        var tick = 0;
+        var timer = null;
+        var history = [];
+
+        function step() {
+          tick += 1;
+          var s = statusForTick(tick);
+          render(s);
+          history.push({ at: Date.now(), tick: tick });
+          // Keep history bounded.
+          if (history.length > 200) history.shift();
+        }
+
+        window.__harness = {
+          tickMs: TICK_MS,
+          start: function () {
+            if (timer !== null) return;
+            step(); // emit an immediate first tick
+            timer = window.setInterval(step, TICK_MS);
+          },
+          stop: function () {
+            if (timer !== null) {
+              window.clearInterval(timer);
+              timer = null;
+            }
+          },
+          currentTick: function () {
+            return tick;
+          },
+          history: function () {
+            return history.slice();
+          },
+        };
+
+        // Auto-start the scripted stream once the DOM is ready.
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', function () {
+            window.__harness.start();
+          });
+        } else {
+          window.__harness.start();
+        }
+      })();
+    </script>
+  </body>
+</html>

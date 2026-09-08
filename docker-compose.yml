@@ -1,0 +1,64 @@
+# TXST Speedtest Portal - orchestration (Task 18.2, Req 7.2, 7.4, 7.7).
+#
+# Brings up the whole Portal with a single `docker compose up`:
+#   - app         : the TypeScript/Fastify Application/API Service (Task 18.1
+#                   app/Dockerfile). Serves the UI, OIDC/session, results/trend/
+#                   agent APIs. Reads ALL runtime config from environment
+#                   variables only (Req 7.3) — see .env.example.
+#   - measurement : the reused LibreSpeed raw measurement endpoints on
+#                   php:8-apache (docker/Dockerfile.measurement). The browser
+#                   hits this directly for throughput/ping so the byte streams
+#                   never pass through the app service.
+#
+# NO database service is defined. The Results_Database is an EXTERNAL Amazon RDS
+# for PostgreSQL instance; the Portal connects to it over TLS using the DB_*
+# connection parameters supplied via the environment (Req 7.4). Point DB_HOSTNAME
+# at your RDS endpoint (e.g. my-db.abc123.us-east-1.rds.amazonaws.com). Never run
+# Postgres inside a Portal container.
+#
+# Env is loaded from a local `.env` file (copy .env.example -> .env and fill in).
+# Docker Compose reads `.env` automatically for interpolation and it is passed to
+# the app via `env_file` below.
+
+services:
+  # Application / API service (TypeScript + Fastify). Config is env-only.
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    image: txst-speedtest-portal-app
+    restart: unless-stopped
+    # All runtime configuration comes from the environment (Req 7.3). The app
+    # fails fast at startup if any required variable is missing/empty (Req 7.5)
+    # and aborts if the external RDS is unreachable within 30s (Req 7.6).
+    env_file:
+      - .env
+    environment:
+      # Bind inside the container; the published port is controlled below.
+      HOST: 0.0.0.0
+      PORT: "3000"
+    ports:
+      # Host APP_PORT (default 3000) -> container 3000.
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      measurement:
+        condition: service_healthy
+    # Give the app the full 15s graceful-shutdown budget (Req 7.7) before the
+    # runtime escalates SIGTERM to SIGKILL. The app's registerShutdownSignals
+    # handler closes the server then ends the DB pool within this window.
+    stop_grace_period: 20s
+    stop_signal: SIGTERM
+
+  # Reused LibreSpeed measurement backend (php:8-apache). No DB access.
+  measurement:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.measurement
+    image: txst-speedtest-portal-measurement
+    restart: unless-stopped
+    ports:
+      # Host MEASUREMENT_PORT (default 8080) -> container 80. The browser hits
+      # this origin directly for garbage.php/empty.php/getIP.php.
+      - "${MEASUREMENT_PORT:-8080}:80"
+
+# No named volumes and no `db` service: the Results_Database is external RDS.

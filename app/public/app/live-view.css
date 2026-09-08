@@ -1,0 +1,334 @@
+/*
+ * Live_Test_View visualization styles (Task 14.2).
+ *
+ * Reads ONLY the injected theme tokens (the :root CSS custom properties set by
+ * src/theme/render.ts): --color-primary, --color-accent, --surface-950,
+ * --surface-panel, --text-primary, --text-secondary. No colors are hardcoded,
+ * so a re-theme via env vars applies here with no rebuild (Req 8.9, 10.6).
+ *
+ * This file styles the desktop symmetric two-column arrangement (mirror-image
+ * download/upload panels). The responsive single-column stacking, breakpoints
+ * (480px / ~768px), and mobile canvas sizing are Task 14.6; the DOM order in
+ * live-view.js (stepper -> ring -> download -> upload -> chart -> technical)
+ * already matches the mobile stacking order so 14.6 only layers media queries.
+ */
+
+.live-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 60rem;
+  margin: 0.75rem auto;
+  padding: 0 1rem;
+  color: var(--text-primary);
+}
+
+/* --- Primary row: latency ring + download/upload panels (one screen) --- */
+/* The three primary readouts share a single horizontal row so the whole view
+ * fits on one screen without scrolling: the ring sizes to its content (auto)
+ * while the download and upload panels share the remaining width equally. The
+ * responsive stylesheet collapses this to a single column on narrow viewports. */
+.live-primary {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 1rem;
+  align-items: center;
+}
+
+/* --- Phase stepper (Req 10.4) --- */
+
+.live-stepper {
+  display: flex;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.live-step {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface-panel);
+  border: 1px solid var(--surface-panel);
+  border-bottom: 2px solid var(--surface-panel);
+  border-radius: 0.5rem;
+  color: var(--text-secondary);
+}
+
+.live-step__index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--surface-950);
+  color: var(--text-secondary);
+}
+
+.live-step__label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.live-step[data-complete='true'] {
+  color: var(--text-primary);
+  border-bottom-color: var(--color-primary);
+}
+
+.live-step[data-complete='true'] .live-step__index {
+  background: var(--color-primary);
+  color: var(--text-primary);
+}
+
+/* Active phase highlighted with the accent color (Req 10.4). */
+.live-step[data-active='true'] {
+  color: var(--text-primary);
+  border-color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+
+.live-step[data-active='true'] .live-step__index {
+  background: var(--color-accent);
+  color: var(--surface-950);
+}
+
+.live-step[data-active='true'] .live-step__label {
+  color: var(--color-accent);
+}
+
+/* --- Latency ring (Req 10.1) --- */
+
+.live-ring {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.live-ring__label {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.live-ring__canvas {
+  /* Sized to its container; the drawing buffer is set from clientWidth * dpr
+   * in live-view.js. Shrunk so the primary row fits on one screen. */
+  width: 7.5rem;
+  height: 7.5rem;
+  max-width: 100%;
+}
+
+.live-ring__readout {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+
+.live-ring__value {
+  font-size: 2rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-ring__unit {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+/* --- Symmetric download / upload panels (Req 10) --- */
+/* The panels are laid out by the `.live-primary` grid (ring + dl + ul in one
+ * row); on narrow viewports the responsive stylesheet stacks them. */
+
+.live-bw {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.75rem;
+  background: var(--surface-panel);
+  border: 1px solid var(--surface-panel);
+  border-radius: 0.75rem;
+}
+
+/* Mirror-image layout: upload reads right-to-left of download. */
+.live-bw--upload {
+  text-align: right;
+}
+
+.live-bw__label {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.live-bw__readout {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+
+.live-bw--upload .live-bw__readout {
+  justify-content: flex-end;
+}
+
+.live-bw__value {
+  font-size: 2rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-bw__unit {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.live-bw__bar {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-950);
+  overflow: hidden;
+}
+
+.live-bw__bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--color-primary);
+  transition: width 0.25s ease;
+}
+
+.live-bw--upload .live-bw__bar-fill {
+  margin-left: auto;
+}
+
+/* Active phase emphasized in the accent color (Req 10). */
+.live-bw[data-active='true'] {
+  border-color: var(--color-accent);
+}
+
+.live-bw[data-active='true'] .live-bw__bar-fill {
+  background: var(--color-accent);
+}
+
+.live-bw[data-active='true'] .live-bw__value {
+  color: var(--color-accent);
+}
+
+/* --- Technical measurements panel (Req 10.3) --- */
+
+.live-tech {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: var(--surface-panel);
+  border: 1px solid var(--surface-panel);
+  border-radius: 0.75rem;
+}
+
+.live-tech__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.live-tech__label {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.live-tech__measure {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  /* Never truncate; values wrap instead (Req 10.11 groundwork). */
+  overflow-wrap: anywhere;
+}
+
+.live-tech__value {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-tech__unit {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+/* --- Completion slot (Task 14.4) --- */
+/* Colors come exclusively from the injected :root theme tokens (no hardcoded
+ * hex), so a re-theme via env vars applies here on reload (Req 8.9, 10.6). The
+ * completion view shows raw metrics only — there is no grade styling of any
+ * kind (Req 10.8). */
+
+.live-completion[hidden] {
+  display: none;
+}
+
+.live-completion__view {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
+  background: var(--surface-panel);
+  border: 1px solid var(--surface-panel);
+  border-radius: 0.75rem;
+}
+
+.live-completion__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Compact confirmation: the measured values stay visible in the live panels,
+ * so the completion view only confirms the run + shows the saved result id. */
+.live-completion__confirm {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.live-completion__result-id {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.live-completion__label {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.live-completion__value {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-completion__error-message {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+}

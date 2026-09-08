@@ -1,0 +1,121 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  TXST Speedtest Portal - Results_Database (Amazon RDS for PostgreSQL).
+  Mirrors the tdx-sentiment instance shape and firewall rules. Master password
+  is managed by RDS in AWS Secrets Manager (never stored in this template).
+
+Parameters:
+  DBInstanceIdentifier:
+    Type: String
+    Default: speedtest
+    Description: RDS instance identifier.
+  DBName:
+    Type: String
+    Default: speedtest
+    Description: Initial database name.
+  MasterUsername:
+    Type: String
+    Default: speedtest_admin
+    Description: Master username (password is generated + stored in Secrets Manager).
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Default: vpc-05019adc0f819b49c
+    Description: VPC to place the RDS security group in (matches tdx-sentiment).
+  DeletionProtection:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Protect the instance from accidental deletion.
+
+Resources:
+  # Firewall: an exact copy of the tdx-sentiment-rds ingress allowlist
+  # (TXST campus, home IP, and all Grafana Cloud egress IPs), egress-all.
+  DBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: speedtest-rds
+      GroupDescription: Allow PostgreSQL access for txst-speedtest-portal
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 147.26.0.0/16,     Description: "TXST campus network" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 99.43.110.186/32,  Description: "Home IP" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 3.129.236.235/32,  Description: "Grafana Cloud prod-us-east-0" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 3.21.150.93/32,    Description: "Grafana Cloud prod-us-east-0" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 3.134.165.237/32,  Description: "Grafana Cloud prod-us-east-0" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 3.140.4.182/32,    Description: "Grafana Cloud prod-us-east-0" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.139.125.88/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.75.125.254/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.138.106.25/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 104.196.112.131/32, Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.139.32.16/32,   Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.148.219.153/32, Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.138.147.250/32, Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 35.196.207.58/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 35.231.88.7/32,    Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.75.153.128/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.139.48.103/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.139.9.89/32,    Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 35.196.219.66/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.23.182.42/32,   Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 35.231.42.145/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 34.23.153.165/32,  Description: "Grafana Cloud prod-us-east-1" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 54.191.255.86/32,  Description: "Grafana Cloud prod-us-west-0" }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, CidrIp: 52.24.218.184/32,  Description: "Grafana Cloud prod-us-west-0" }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: "Allow all outbound" }
+      Tags:
+        - { Key: Project, Value: txst-speedtest-portal }
+
+  DBInstance:
+    Type: AWS::RDS::DBInstance
+    # Retain the DB if the stack is deleted, so results are never lost by accident.
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Ref DBInstanceIdentifier
+      DBName: !Ref DBName
+      Engine: postgres
+      EngineVersion: "16.4"
+      DBInstanceClass: db.t3.micro
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      MultiAZ: false
+      PubliclyAccessible: true
+      Port: 5432
+      MasterUsername: !Ref MasterUsername
+      # RDS generates the master password and stores it in Secrets Manager.
+      # The secret value never appears in this template, logs, or CLI output.
+      ManageMasterUserPassword: true
+      VPCSecurityGroups:
+        - !GetAtt DBSecurityGroup.GroupId
+      BackupRetentionPeriod: 7
+      PreferredBackupWindow: "07:56-08:26"
+      PreferredMaintenanceWindow: "sat:03:19-sat:03:49"
+      AutoMinorVersionUpgrade: true
+      CACertificateIdentifier: rds-ca-rsa2048-g1
+      DeletionProtection: !Ref DeletionProtection
+      Tags:
+        - { Key: Project, Value: txst-speedtest-portal }
+
+Outputs:
+  Endpoint:
+    Description: RDS endpoint hostname (DB_HOSTNAME).
+    Value: !GetAtt DBInstance.Endpoint.Address
+  Port:
+    Description: RDS port (DB_PORT).
+    Value: !GetAtt DBInstance.Endpoint.Port
+  DBName:
+    Description: Initial database name (DB_NAME).
+    Value: !Ref DBName
+  MasterUsername:
+    Description: Master username (DB_USERNAME).
+    Value: !Ref MasterUsername
+  MasterSecretArn:
+    Description: >
+      ARN of the Secrets Manager secret holding the master password. Resolve at
+      runtime with {{resolve:secretsmanager:<arn>:SecretString:password}}.
+    Value: !GetAtt DBInstance.MasterUserSecret.SecretArn
+  SecurityGroupId:
+    Description: The speedtest-rds security group id.
+    Value: !GetAtt DBSecurityGroup.GroupId

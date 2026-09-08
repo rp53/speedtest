@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<!--
+  E2E harness for Task 19.2 (completion + no-agent operation).
+
+  Scoped to the completion-theme spec so it does not depend on / conflict with
+  Task 19.1's shared harness. It loads the REAL served browser assets
+  (public/app/live-view.js + public/app/completion.js) with NO bundler, exactly
+  as the portal serves them, then exposes a tiny driver on window.__harness so
+  the Playwright spec can:
+
+    - mount the Live_Test_View + wire completion,
+    - emit a pretest:start with Location/Ticket metadata,
+    - feed a fake engine a terminal status tick and fire onend(false),
+    - submit to /api/results (intercepted by the spec via page.route) and
+      render the completion view into #live-completion.
+
+  The spec injects window.__harnessConfig BEFORE this script runs to control the
+  final status values and the base URL. There is NO real speed-test engine and
+  NO telemetry agent here: the flow is browser-only, mirroring Req 6.8.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>completion-harness</title>
+    <link rel="stylesheet" href="/public/app/live-view.css" />
+  </head>
+  <body>
+    <main id="app"></main>
+
+    <!-- Real served assets, no build step. Order matters: LiveView first. -->
+    <script src="/public/app/live-view.js"></script>
+    <script src="/public/app/completion.js"></script>
+
+    <script>
+      (function () {
+        'use strict';
+
+        // A minimal fake of the patched TxstSpeedtest engine. It only needs the
+        // seams completion.js / live-view.js consume: onupdate/onend/onerror
+        // hooks and canSubmitResult()/getError(). No network, no timers.
+        function FakeEngine(opts) {
+          opts = opts || {};
+          this.onupdate = null;
+          this.onend = null;
+          this.onerror = null;
+          this._canSubmit = opts.canSubmit !== false; // default true (clean run)
+          this._error = opts.error || null;
+        }
+        FakeEngine.prototype.canSubmitResult = function () {
+          return this._canSubmit;
+        };
+        FakeEngine.prototype.getError = function () {
+          return this._error;
+        };
+        // Push one status tick, then signal a clean (non-aborted) completion.
+        FakeEngine.prototype.finish = function (status) {
+          if (typeof this.onupdate === 'function') this.onupdate(status);
+          if (typeof this.onend === 'function') this.onend(false);
+        };
+
+        var cfg = window.__harnessConfig || {};
+
+        var appEl = document.getElementById('app');
+        var live = window.LiveView.mount(appEl);
+        var completion = window.Completion.wire(live, {
+          metaSource: appEl,
+          baseUrl: cfg.baseUrl || '',
+        });
+
+        var engine = new FakeEngine({ canSubmit: true });
+        live.attach(engine);
+        completion.attach(engine);
+
+        window.__harness = {
+          live: live,
+          completion: completion,
+          engine: engine,
+          // Emit the pre-test Location/Ticket the completion body carries.
+          startPretest: function (detail) {
+            appEl.dispatchEvent(
+              new CustomEvent('pretest:start', { detail: detail || {} }),
+            );
+          },
+          // Drive the engine to a clean completion with the given terminal tick.
+          complete: function (status) {
+            engine.finish(status);
+          },
+        };
+
+        // Signal readiness so the spec can await it deterministically.
+        window.__harnessReady = true;
+      })();
+    </script>
+  </body>
+</html>

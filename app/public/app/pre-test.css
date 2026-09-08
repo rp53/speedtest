@@ -1,0 +1,204 @@
+/*
+ * Pre-test flow styles (Task 14.1).
+ *
+ * Reads ONLY the injected theme tokens (the :root CSS custom properties set by
+ * src/theme/render.ts): --color-primary, --color-accent, --surface-950,
+ * --surface-panel, --text-primary, --text-secondary. No colors are hardcoded,
+ * so a re-theme via env vars applies here with no rebuild (Req 8.9, 10.6).
+ *
+ * Touch-target sizing (>=44x44 CSS px, Req 10.12) and full responsive
+ * single-column stacking (Req 10.9-10.11) are finalized in Task 14.6; the base
+ * min-height/min-width below establish the touch-target affordance so 14.6 only
+ * has to layer breakpoints on top.
+ */
+
+.pretest-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  max-width: 46rem;
+  margin: 1.5rem auto;
+  padding: 1.25rem;
+  background: var(--surface-panel);
+  border: 1px solid var(--color-primary);
+  border-radius: 0.75rem;
+}
+
+/* Header block: compact title + one-line subtitle. Colors from theme tokens. */
+.pretest-form__header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.pretest-form__title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pretest-form__subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+/* Building + Room side by side. Collapses to a single column on narrow
+   viewports (see responsive.css). */
+.pretest-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.75rem 1rem;
+}
+
+.pretest-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.pretest-field__label {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.pretest-input {
+  /* >=44px touch target height (Req 10.12); full sizing finalized in 14.6. */
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-950);
+  border: 1px solid var(--color-primary);
+  border-radius: 0.5rem;
+}
+
+.pretest-input:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.pretest-field__message {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--color-accent);
+}
+
+.pretest-btn {
+  /* >=44x44 touch target (Req 10.12). */
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.625rem 1.25rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--color-primary);
+  border: 1px solid var(--color-accent);
+  border-radius: 0.5rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.pretest-btn:disabled,
+.pretest-btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pretest-start {
+  background: var(--color-accent);
+  color: var(--surface-950);
+}
+
+.pretest-auth {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.pretest-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.25rem;
+  background: none;
+  border: none;
+  font: inherit;
+  color: var(--color-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* --- Data-collection notice modal (Req 9.1, 9.2) --- */
+
+.pretest-notice__backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--surface-950) 80%, transparent);
+  backdrop-filter: blur(4px);
+  z-index: 50;
+}
+
+.pretest-notice__dialog {
+  width: 100%;
+  max-width: 34rem;
+  padding: 1.5rem;
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  border: 1px solid var(--color-accent);
+  border-radius: 0.75rem;
+  box-shadow: 0 20px 40px color-mix(in srgb, var(--surface-950) 60%, transparent);
+}
+
+.pretest-notice__title {
+  margin: 0 0 0.5rem;
+  font-size: 1.125rem;
+}
+
+.pretest-notice__intro {
+  margin: 0 0 1rem;
+  color: var(--text-secondary);
+}
+
+.pretest-notice__list {
+  list-style: none;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.pretest-notice__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--color-accent);
+}
+
+.pretest-notice__label {
+  font-weight: 600;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-primary);
+}
+
+.pretest-notice__desc {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.pretest-notice__ack {
+  width: 100%;
+}

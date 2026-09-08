@@ -1,0 +1,35 @@
+# Build context exclusions for the TXST Speedtest Portal app image.
+# Keep the context small and ensure NO config/secrets are ever sent to the
+# daemon or baked into the image (Req 7.3): runtime config is env-only.
+
+# Dependencies are reinstalled inside the build stage from lockfile.
+node_modules/
+
+# Compiled output is produced by `npm run build` inside the image, not copied in.
+dist/
+
+# Tests and test tooling are not needed in the runtime image.
+tests/
+**/*.test.ts
+vitest.config.ts
+playwright.config.*
+
+# Never ship environment/config files or secrets into the image.
+.env
+.env.*
+*.pem
+*.key
+
+# Local/editor/VCS noise.
+.git
+.gitignore
+.DS_Store
+*.log
+npm-debug.log*
+coverage/
+.vscode/
+.idea/
+
+# Docker files themselves.
+Dockerfile
+.dockerignore

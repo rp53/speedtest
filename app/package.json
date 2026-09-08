@@ -1,0 +1,38 @@
+{
+  "name": "txst-speedtest-portal-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TXST Speedtest Portal - Application/API service (Fastify + TypeScript) extending LibreSpeed",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test -c tests/e2e/playwright.pretest-live.config.ts && playwright test -c tests/e2e/playwright.completion-theme.config.ts && playwright test -c tests/e2e/playwright.mobile-live.config.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/http-proxy": "^10.0.2",
+    "@fastify/session": "^11.1.0",
+    "@fastify/static": "^8.3.0",
+    "fastify": "^5.2.1",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^22.10.5",
+    "@types/pg": "^8.11.10",
+    "fast-check": "^3.23.2",
+    "testcontainers": "^10.16.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
