@@ -69,6 +69,12 @@ async function loadHarness(page: Page): Promise<void> {
 }
 
 /** Mount the pre-test flow into #app with the given auth config. */
+/** A small building catalog injected into the form so the dropdown populates. */
+const TEST_BUILDINGS = [
+  { code: '816', description: 'ALBERT B. ALKEK LIBRARY', abbreviation: 'ALK' },
+  { code: '507', description: 'COMAL', abbreviation: 'CMAL' },
+];
+
 async function mountPreTest(
   page: Page,
   opts: { authMode?: 'optional' | 'required'; authenticated?: boolean } = {},
@@ -76,79 +82,127 @@ async function mountPreTest(
   const authMode = opts.authMode ?? 'optional';
   const authenticated = opts.authenticated ?? false;
   await page.evaluate(
-    ({ authMode, authenticated }) => {
+    ({ authMode, authenticated, buildings }) => {
       const mount = document.getElementById('app')!;
       mount.setAttribute('data-auth-mode', authMode);
       mount.setAttribute('data-authenticated', String(authenticated));
-      (window as any).PreTest.mountPreTest(mount);
+      // Inject the building list synchronously so no network fetch is needed.
+      (window as any).PreTest.mountPreTest(mount, { buildings });
     },
-    { authMode, authenticated },
+    { authMode, authenticated, buildings: TEST_BUILDINGS },
   );
 }
 
 test.describe('Pre-test flow', () => {
-  test('data-collection notice enumerates categories and gates Start until acknowledged (Req 9.1, 9.2)', async ({
+  test('Building combobox, Floor, and Room inputs are present; no notice modal (Req 2.1)', async ({
     page,
   }) => {
     await loadHarness(page);
     await mountPreTest(page);
 
-    // Req 9.1: the notice modal is shown on load and enumerates each collected
-    // data category (identity, IP, geo, ISP, OS/network).
-    const modal = page.getByTestId('notice-modal');
-    await expect(modal).toBeVisible();
-    const categories = modal.locator('.pretest-notice__item');
-    await expect(categories).toHaveCount(5);
-    for (const id of ['identity', 'client-ip', 'geo-location', 'isp', 'os-network']) {
-      await expect(modal.locator(`[data-category="${id}"]`)).toBeVisible();
-    }
+    // Req 2.1: a Building type-ahead combobox (text input + datalist), a Floor
+    // input, and an optional Room input exist. The notice modal is gone.
+    const buildingInput = page.getByTestId('building-input');
+    await expect(buildingInput).toBeVisible();
+    // It is a free-text input bound to a datalist (not a <select>).
+    await expect(buildingInput).toHaveAttribute('list', 'pretest-building-list');
+    await expect(page.getByTestId('floor-input')).toBeVisible();
+    await expect(page.getByTestId('room-input')).toBeVisible();
+    await expect(page.getByTestId('notice-modal')).toHaveCount(0);
+    await expect(page.getByTestId('ticket-input')).toHaveCount(0);
 
-    // Req 9.2: while the notice is un-acknowledged, Start is prevented.
+    // The datalist is populated from the injected catalog (one option each).
+    const options = page.locator('[data-testid="building-input-list"] option');
+    await expect(options).toHaveCount(TEST_BUILDINGS.length);
+  });
+
+  test('typing a partial name resolves a building and gates Start (Req 2.2)', async ({
+    page,
+  }) => {
+    await loadHarness(page);
+    await mountPreTest(page);
+
     const startBtn = page.getByTestId('start-button');
     await expect(startBtn).toBeDisabled();
 
-    // Acknowledging the notice dismisses it and unblocks Start (optional-mode,
-    // no location/ticket entered -> nothing else blocks).
-    await page.getByTestId('notice-acknowledge').click();
-    await expect(modal).toHaveCount(0);
+    // Typing a partial name that uniquely matches resolves the building.
+    await page.getByTestId('building-input').fill('alkek');
+    await expect(startBtn).toBeDisabled(); // floor still missing
+
+    await page.getByTestId('floor-input').fill('3');
     await expect(startBtn).toBeEnabled();
   });
 
-  test('Location inputs are present before a test starts (Req 2.1)', async ({
+  test('unresolvable building text keeps Start blocked and shows a message', async ({
     page,
   }) => {
     await loadHarness(page);
     await mountPreTest(page);
 
-    // Req 2.1: inputs for a Location (building + room) exist in the pre-test
-    // form. Ticket number, Wi-Fi network, and Private / LAN IP are no longer
-    // surfaced in the UI.
-    await expect(page.getByTestId('building-input')).toBeVisible();
-    await expect(page.getByTestId('room-input')).toBeVisible();
-    await expect(page.getByTestId('ticket-input')).toHaveCount(0);
+    await page.getByTestId('floor-input').fill('3');
+    await page.getByTestId('building-input').fill('not a real building');
+
+    await expect(page.getByTestId('start-button')).toBeDisabled();
+    await expect(page.getByTestId('building-input-message')).toBeVisible();
   });
 
-  test('Start emits pretest:start once the notice is acknowledged', async ({ page }) => {
+  test('Start emits pretest:start with the resolved building code, numeric floor, and room', async ({
+    page,
+  }) => {
     await loadHarness(page);
     await mountPreTest(page);
 
-    await page.getByTestId('notice-acknowledge').click();
-    await page.getByTestId('building-input').fill('Comal');
+    // Type the full name for COMAL; it resolves to code 507.
+    await page.getByTestId('building-input').fill('COMAL');
+    await page.getByTestId('floor-input').fill('2');
     await page.getByTestId('room-input').fill('101');
 
     const detail = await page.evaluate(() => {
       return new Promise<any>((resolve) => {
         const mount = document.getElementById('app')!;
-        mount.addEventListener(
-          'pretest:start',
-          (e: any) => resolve(e.detail),
-          { once: true },
-        );
+        mount.addEventListener('pretest:start', (e: any) => resolve(e.detail), {
+          once: true,
+        });
         (document.querySelector('[data-testid="start-button"]') as HTMLButtonElement).click();
       });
     });
 
-    expect(detail).toMatchObject({ building: 'Comal', room: '101' });
+    // building is the resolved CODE, floor is a number, room is the entered text.
+    expect(detail).toMatchObject({ building: '507', floor: 2, room: '101' });
+  });
+
+  test('typing an abbreviation resolves the building (Req 2.2)', async ({ page }) => {
+    await loadHarness(page);
+    await mountPreTest(page);
+
+    await page.getByTestId('building-input').fill('ALK');
+    await page.getByTestId('floor-input').fill('1');
+
+    const detail = await page.evaluate(() => {
+      return new Promise<any>((resolve) => {
+        const mount = document.getElementById('app')!;
+        mount.addEventListener('pretest:start', (e: any) => resolve(e.detail), {
+          once: true,
+        });
+        (document.querySelector('[data-testid="start-button"]') as HTMLButtonElement).click();
+      });
+    });
+    expect(detail).toMatchObject({ building: '816' });
+  });
+
+  test('datalist options are sorted alphabetically by description', async ({
+    page,
+  }) => {
+    await loadHarness(page);
+    await mountPreTest(page);
+
+    const optionText = await page.evaluate(() => {
+      const opts = Array.from(
+        document.querySelectorAll('[data-testid="building-input-list"] option'),
+      ) as HTMLOptionElement[];
+      return opts.map((o) => o.value);
+    });
+    expect(optionText).toEqual(['ALBERT B. ALKEK LIBRARY', 'COMAL']);
   });
 });
 

@@ -4,7 +4,10 @@ import type { AuthMode } from '../types.js';
 import {
   DATA_CATEGORIES,
   LOCATION_MAX_LENGTH,
-  isBuildingValid,
+  FLOOR_MIN,
+  FLOOR_MAX,
+  isBuildingSelected,
+  isFloorValid,
   isRoomValid,
   isTicketValid,
   describeStartBlockers,
@@ -15,9 +18,10 @@ import {
 /**
  * Unit + property tests for the pre-test flow pure logic (Task 14.1).
  *
- * Requirements 2.1, 2.2, 2.6, 2.7, 5.8, 9.1, 9.2. These cover the field-level
- * validators (mirroring the server-side validators) and the composite
- * Start-gating decision (`canProceedToStart` / `describeStartBlockers`).
+ * Requirements 2.1, 2.2, 2.6, 5.8, 9.1, 9.2. Building is REQUIRED (chosen from
+ * the catalog), Floor is REQUIRED (numeric), Room is OPTIONAL (length-capped).
+ * These cover the field-level validators and the composite Start-gating
+ * decision (`canProceedToStart` / `describeStartBlockers`).
  */
 
 const RUNS = 100;
@@ -25,10 +29,9 @@ const RUNS = 100;
 /** A pre-test state with every gate satisfied, for targeted mutation in tests. */
 function passingState(overrides: Partial<PreTestState> = {}): PreTestState {
   return {
-    noticeAcknowledged: true,
-    building: 'Undergraduate Academic Center',
+    building: '816',
+    floor: '3',
     room: '101',
-    ticket: 'INC1234567',
     ticketPattern: 'INC[0-9]{7}',
     authMode: 'optional',
     isAuthenticated: false,
@@ -56,27 +59,46 @@ describe('DATA_CATEGORIES (Req 9.1)', () => {
   });
 });
 
-describe('location validators (Req 2.2, 2.6)', () => {
-  it('isBuildingValid/isRoomValid accept empty and boundary-length values', () => {
-    expect(isBuildingValid('')).toBe(true);
+describe('building selection (Req 2.2)', () => {
+  it('isBuildingSelected requires a non-empty code', () => {
+    expect(isBuildingSelected('816')).toBe(true);
+    expect(isBuildingSelected('')).toBe(false);
+    expect(isBuildingSelected('   ')).toBe(false);
+  });
+});
+
+describe('floor validator (Req 2.2)', () => {
+  it('accepts finite numbers within [FLOOR_MIN, FLOOR_MAX]', () => {
+    expect(isFloorValid('0')).toBe(true);
+    expect(isFloorValid('3')).toBe(true);
+    expect(isFloorValid(String(FLOOR_MIN))).toBe(true);
+    expect(isFloorValid(String(FLOOR_MAX))).toBe(true);
+    expect(isFloorValid('-1')).toBe(true); // basement
+  });
+
+  it('rejects empty, non-numeric, or out-of-range values', () => {
+    expect(isFloorValid('')).toBe(false);
+    expect(isFloorValid('   ')).toBe(false);
+    expect(isFloorValid('ground')).toBe(false);
+    expect(isFloorValid(String(FLOOR_MIN - 1))).toBe(false);
+    expect(isFloorValid(String(FLOOR_MAX + 1))).toBe(false);
+  });
+});
+
+describe('room validator (Req 2.6) — optional, length-capped', () => {
+  it('accepts empty and boundary-length values', () => {
     expect(isRoomValid('')).toBe(true);
-    expect(isBuildingValid('a'.repeat(LOCATION_MAX_LENGTH))).toBe(true);
     expect(isRoomValid('a'.repeat(LOCATION_MAX_LENGTH))).toBe(true);
   });
 
-  it('isBuildingValid/isRoomValid reject values over the length bound', () => {
-    const tooLong = 'a'.repeat(LOCATION_MAX_LENGTH + 1);
-    expect(isBuildingValid(tooLong)).toBe(false);
-    expect(isRoomValid(tooLong)).toBe(false);
+  it('rejects values over the length bound', () => {
+    expect(isRoomValid('a'.repeat(LOCATION_MAX_LENGTH + 1))).toBe(false);
   });
 
-  // Mirrors server-side Property 5 so the client agrees on the exact bound.
   it('accepts iff length <= 100 (property)', () => {
     fc.assert(
       fc.property(fc.string({ minLength: 0, maxLength: 200 }), (s) => {
-        const expected = s.length <= LOCATION_MAX_LENGTH;
-        expect(isBuildingValid(s)).toBe(expected);
-        expect(isRoomValid(s)).toBe(expected);
+        expect(isRoomValid(s)).toBe(s.length <= LOCATION_MAX_LENGTH);
       }),
       { numRuns: RUNS },
     );
@@ -108,28 +130,31 @@ describe('describeStartBlockers / canProceedToStart', () => {
     expect(canProceedToStart(state)).toBe(true);
   });
 
-  it('blocks when the data notice is not acknowledged (Req 9.2)', () => {
-    const state = passingState({ noticeAcknowledged: false });
-    expect(describeStartBlockers(state)).toContain('notice-not-acknowledged');
+  it('blocks when no building is selected (Req 2.2)', () => {
+    const state = passingState({ building: '' });
+    expect(describeStartBlockers(state)).toContain('building-required');
     expect(canProceedToStart(state)).toBe(false);
   });
 
-  it('blocks when building exceeds the length bound (Req 2.6)', () => {
-    const state = passingState({ building: 'a'.repeat(LOCATION_MAX_LENGTH + 1) });
-    expect(describeStartBlockers(state)).toContain('building-too-long');
-    expect(canProceedToStart(state)).toBe(false);
+  it('blocks when floor is missing or not a number (Req 2.2)', () => {
+    expect(describeStartBlockers(passingState({ floor: '' }))).toContain(
+      'floor-required',
+    );
+    expect(describeStartBlockers(passingState({ floor: 'ground' }))).toContain(
+      'floor-required',
+    );
   });
 
-  it('blocks when room exceeds the length bound (Req 2.6)', () => {
+  it('blocks when the optional room exceeds the length bound (Req 2.6)', () => {
     const state = passingState({ room: 'a'.repeat(LOCATION_MAX_LENGTH + 1) });
     expect(describeStartBlockers(state)).toContain('room-too-long');
     expect(canProceedToStart(state)).toBe(false);
   });
 
-  it('blocks when a non-empty ticket does not match the pattern (Req 2.7)', () => {
-    const state = passingState({ ticket: 'NOPE' });
-    expect(describeStartBlockers(state)).toContain('ticket-format');
-    expect(canProceedToStart(state)).toBe(false);
+  it('allows an empty (omitted) optional room', () => {
+    const state = passingState({ room: '' });
+    expect(describeStartBlockers(state)).toEqual([]);
+    expect(canProceedToStart(state)).toBe(true);
   });
 
   it('blocks required-mode start for an unauthenticated user (Req 5.8)', () => {
@@ -143,20 +168,18 @@ describe('describeStartBlockers / canProceedToStart', () => {
     expect(canProceedToStart(state)).toBe(true);
   });
 
-  it('reports blockers in the stable notice -> building -> room -> ticket -> auth order', () => {
+  it('reports blockers in the stable building -> floor -> room -> auth order', () => {
     const state = passingState({
-      noticeAcknowledged: false,
-      building: 'a'.repeat(LOCATION_MAX_LENGTH + 1),
+      building: '',
+      floor: '',
       room: 'a'.repeat(LOCATION_MAX_LENGTH + 1),
-      ticket: 'NOPE',
       authMode: 'required',
       isAuthenticated: false,
     });
     expect(describeStartBlockers(state)).toEqual([
-      'notice-not-acknowledged',
-      'building-too-long',
+      'building-required',
+      'floor-required',
       'room-too-long',
-      'ticket-format',
       'auth-required',
     ]);
   });
@@ -165,14 +188,13 @@ describe('describeStartBlockers / canProceedToStart', () => {
   it('canProceedToStart(state) === (describeStartBlockers(state).length === 0) (property)', () => {
     const modeArb: fc.Arbitrary<AuthMode> = fc.constantFrom('required', 'optional');
     const stateArb: fc.Arbitrary<PreTestState> = fc.record({
-      noticeAcknowledged: fc.boolean(),
-      building: fc.string({ minLength: 0, maxLength: 150 }),
-      room: fc.string({ minLength: 0, maxLength: 150 }),
-      ticket: fc.oneof(
+      building: fc.oneof(fc.constant(''), fc.string({ minLength: 1, maxLength: 8 })),
+      floor: fc.oneof(
         fc.constant(''),
-        fc.stringMatching(/^INC[0-9]{7}$/),
-        fc.string({ minLength: 1, maxLength: 12 }),
+        fc.constant('ground'),
+        fc.integer({ min: -20, max: 220 }).map(String),
       ),
+      room: fc.string({ minLength: 0, maxLength: 150 }),
       ticketPattern: fc.constant('INC[0-9]{7}'),
       authMode: modeArb,
       isAuthenticated: fc.boolean(),

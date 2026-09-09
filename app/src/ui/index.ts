@@ -15,7 +15,10 @@
 export {
   DATA_CATEGORIES,
   LOCATION_MAX_LENGTH,
-  isBuildingValid,
+  FLOOR_MIN,
+  FLOOR_MAX,
+  isBuildingSelected,
+  isFloorValid,
   isRoomValid,
   isTicketValid,
   describeStartBlockers,

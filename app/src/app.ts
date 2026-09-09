@@ -31,9 +31,14 @@ import {
   trendsRoutePlugin,
   agentTelemetryRoutePlugin,
   agentDownloadRoutePlugin,
+  buildingsRoutePlugin,
   type TrendRepository,
   type AgentTelemetryRepository,
 } from './api/index.js';
+import {
+  loadBuildingCatalog,
+  type BuildingCatalog,
+} from './buildings/catalog.js';
 import { themeRoutes } from './theme/index.js';
 import fastifyStatic from '@fastify/static';
 import fastifyHttpProxy from '@fastify/http-proxy';
@@ -43,6 +48,12 @@ import { dirname, resolve } from 'node:path';
 export interface BuildAppOptions {
   /** Enable Fastify's request logger. Defaults to false for quiet tests. */
   logger?: boolean;
+  /**
+   * Maximum accepted request body size in bytes. Defaults to 32 KiB — far
+   * smaller than Fastify's 1 MiB default, since every accepted body is a small
+   * JSON object. Injectable so a test can assert the limit is enforced.
+   */
+  bodyLimit?: number;
   /**
    * Environment map used to resolve route configuration (e.g. Entra OIDC).
    * Defaults to `process.env`. Injectable so tests can build an instance with a
@@ -123,6 +134,19 @@ export interface BuildAppOptions {
    */
   publicDir?: string;
   /**
+   * A ready-made building {@link BuildingCatalog} for the `GET /api/buildings`
+   * route and server-side building resolution on `POST /api/results`. Takes
+   * precedence over `buildingsCsvPath`. Injectable so tests can supply a small
+   * fixed catalog without reading a file.
+   */
+  buildingCatalog?: BuildingCatalog;
+  /**
+   * Absolute path to the buildings CSV loaded into a catalog at startup.
+   * Defaults to `../public/data/buildings.csv` resolved relative to the
+   * compiled module. Ignored when `buildingCatalog` is supplied.
+   */
+  buildingsCsvPath?: string;
+  /**
    * Absolute path to the directory of branding assets served at `/assets/`
    * (e.g. the ITAC logo referenced by the default theme's `logoUrl`).
    * Defaults to `../public/assets` resolved relative to the compiled module.
@@ -152,6 +176,12 @@ export type EnvLike = EntraEnv & Record<string, string | undefined>;
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? false,
+    // Cap request bodies well below Fastify's 1 MiB default. A results/telemetry
+    // submission is a small JSON object (a few hundred bytes); 32 KiB leaves
+    // generous headroom while denying an attacker the ability to POST large
+    // payloads into the free-text columns or to flood memory (defense in depth
+    // alongside the per-field length caps in the route validators).
+    bodyLimit: options.bodyLimit ?? 32 * 1024,
   });
 
   const env: EnvLike = options.env ?? (process.env as EnvLike);
@@ -173,6 +203,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     root: publicDir,
     prefix: '/public/',
   });
+
+  // Building catalog (CSV-driven): load once from the committed CSV and serve
+  // it at `GET /api/buildings` so the pre-test form can render the required
+  // Building dropdown. The same catalog resolves a submitted building `code`
+  // into its details server-side on `POST /api/results`. Editing the CSV (and
+  // restarting) changes the catalog with no code change.
+  const buildingCatalog =
+    options.buildingCatalog ??
+    loadBuildingCatalog(
+      options.buildingsCsvPath ?? resolve(publicDir, 'data/buildings.csv'),
+    );
+  await app.register(buildingsRoutePlugin, { catalog: buildingCatalog });
 
   // Serve branding assets (e.g. the ITAC logo) at /assets/* so the themed
   // shell's logo `src` (the default theme's logoUrl is /assets/itac-logo.png)
@@ -251,6 +293,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
     await app.register(resultsRoutePlugin, {
       repository: resultsRepository,
+      catalog: buildingCatalog,
       sessionStore: options.sessionStore,
       env,
     });

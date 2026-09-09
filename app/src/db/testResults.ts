@@ -73,6 +73,14 @@ const INSERT_COLUMNS = [
   'isp',
   'ua',
   'building',
+  'floor',
+  'building_code',
+  'building_description',
+  'building_address1',
+  'building_city',
+  'building_state',
+  'building_zip',
+  'building_abbreviation',
   'room',
   'ticket_number',
   'user_upn',
@@ -144,7 +152,9 @@ export interface TestResultsRepository {
 /** Column list used by SELECT so mapping is explicit and stable. */
 const SELECT_COLUMNS = `id, timestamp, dl_mbps, ul_mbps, ping_ms, jitter_ms,
   idle_latency_ms, loaded_latency_dl_ms, loaded_latency_ul_ms, packet_loss_pct,
-  ip, isp, ua, building, room, ticket_number, user_upn, user_display_name,
+  ip, isp, ua, building, floor, building_code, building_description,
+  building_address1, building_city, building_state, building_zip,
+  building_abbreviation, room, ticket_number, user_upn, user_display_name,
   ssid, network_info, os_info, public_ip, private_ip, server_observed_ip,
   client_log`;
 
@@ -168,6 +178,14 @@ interface RawTestResultRow {
   isp: string | null;
   ua: string | null;
   building: string | null;
+  floor: string | null;
+  building_code: string | null;
+  building_description: string | null;
+  building_address1: string | null;
+  building_city: string | null;
+  building_state: string | null;
+  building_zip: string | null;
+  building_abbreviation: string | null;
   room: string | null;
   ticket_number: string | null;
   user_upn: string | null;
@@ -206,6 +224,14 @@ function mapRow(raw: RawTestResultRow): TestResultRow {
     packet_loss_pct: num(raw.packet_loss_pct),
     isp: raw.isp,
     building: raw.building,
+    floor: num(raw.floor),
+    building_code: raw.building_code,
+    building_description: raw.building_description,
+    building_address1: raw.building_address1,
+    building_city: raw.building_city,
+    building_state: raw.building_state,
+    building_zip: raw.building_zip,
+    building_abbreviation: raw.building_abbreviation,
     room: raw.room,
     ticket_number: raw.ticket_number,
     client_log: raw.client_log,

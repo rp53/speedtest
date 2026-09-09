@@ -45,7 +45,10 @@ import { loadedLatencyAvg } from '../engine/index.js';
  * normalize to `null` in {@link buildSubmissionBody}.
  */
 export interface PreTestMetadata {
+  /** Selected building CODE (CSV "Property"); required by the form. */
   building?: string | null;
+  /** Floor number as entered; required by the form. */
+  floor?: number | string | null;
   room?: string | null;
   ticket?: string | null;
   ssid?: string | null;
@@ -60,7 +63,14 @@ export interface PreTestMetadata {
  * browser supplies these directly (no downloadable agent); the SSID is
  * user-provided, `os_info`/`network_info` are read from the navigator.
  */
-export interface BrowserSubmissionBody extends ResultsSubmissionBody {
+export interface BrowserSubmissionBody extends Omit<ResultsSubmissionBody, 'floor'> {
+  /**
+   * Floor as captured from the pre-test form. On the wire this is a number, but
+   * the browser emits `null` when the user left it blank so the server rejects
+   * the required field rather than receiving `NaN` (which is not valid JSON and
+   * would serialize to `null` anyway).
+   */
+  floor: number | null;
   ssid: string | null;
   os_info: string | null;
   network_info: string | null;
@@ -181,7 +191,11 @@ export function buildSubmissionBody(
     loaded_latency_ul_ms: numOrNull(status.loadedLatencyUl),
     packet_loss_pct: numOrNull(status.packetLoss),
     isp: strOrNull(status.clientIsp),
-    building: strOrNull(meta.building),
+    // `building` carries the selected building CODE; the server resolves it to
+    // the building's details. Blank normalizes to '' (the server rejects it as
+    // a required field). `floor` is a number (NaN when unset -> server rejects).
+    building: strOrNull(meta.building) ?? '',
+    floor: meta.floor == null || meta.floor === '' ? null : Number(meta.floor),
     room: strOrNull(meta.room),
     ticket_number: strOrNull(meta.ticket),
     ssid: strOrNull(meta.ssid),

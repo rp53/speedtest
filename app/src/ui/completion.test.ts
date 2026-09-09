@@ -64,9 +64,10 @@ function fullStatus() {
 }
 
 describe('buildSubmissionBody (Req 2.3, 2.4, 3.2, 3.4)', () => {
-  it('maps engine status + Location/Ticket to the submission body fields', () => {
+  it('maps engine status + Building/Floor/Room to the submission body fields', () => {
     const body = buildSubmissionBody(fullStatus(), {
-      building: 'Comal',
+      building: '816',
+      floor: 3,
       room: '101',
       ticket: 'INC-42',
     });
@@ -80,7 +81,9 @@ describe('buildSubmissionBody (Req 2.3, 2.4, 3.2, 3.4)', () => {
       loaded_latency_ul_ms: 60,
       packet_loss_pct: 0.25,
       isp: 'Example ISP',
-      building: 'Comal',
+      // building carries the selected CODE; floor is numeric; room optional.
+      building: '816',
+      floor: 3,
       room: '101',
       ticket_number: 'INC-42',
       ssid: null,
@@ -167,27 +170,31 @@ describe('buildSubmissionBody (Req 2.3, 2.4, 3.2, 3.4)', () => {
     expect(body.client_log).toBeNull();
   });
 
-  it('normalizes absent/blank Location and Ticket to null (Req 2.5)', () => {
+  it('defaults absent building/floor and normalizes blank room/ticket (Req 2.5)', () => {
+    // Building is REQUIRED: when absent it is emitted as '' (empty) and floor as
+    // null so the server rejects the submission rather than persisting a blank.
     const withNothing = buildSubmissionBody({ dlStatus: 1 }, {});
-    expect(withNothing.building).toBeNull();
+    expect(withNothing.building).toBe('');
+    expect(withNothing.floor).toBeNull();
     expect(withNothing.room).toBeNull();
     expect(withNothing.ticket_number).toBeNull();
 
+    // Blank optional room/ticket normalize to null.
     const withBlanks = buildSubmissionBody(
       { dlStatus: 1 },
-      { building: '   ', room: '', ticket: '  ' },
+      { building: '816', floor: 2, room: '', ticket: '  ' },
     );
-    expect(withBlanks.building).toBeNull();
     expect(withBlanks.room).toBeNull();
     expect(withBlanks.ticket_number).toBeNull();
   });
 
-  it('trims surrounding whitespace on Location/Ticket', () => {
+  it('emits the building code and numeric floor; trims optional room/ticket', () => {
     const body = buildSubmissionBody(
       { dlStatus: 1 },
-      { building: '  Comal  ', room: ' 101 ', ticket: ' INC-1 ' },
+      { building: '816', floor: 3, room: ' 101 ', ticket: ' INC-1 ' },
     );
-    expect(body.building).toBe('Comal');
+    expect(body.building).toBe('816');
+    expect(body.floor).toBe(3);
     expect(body.room).toBe('101');
     expect(body.ticket_number).toBe('INC-1');
   });

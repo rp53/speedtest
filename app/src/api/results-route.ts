@@ -58,7 +58,8 @@ import type {
   TestResultsRepository,
 } from '../db/testResults.js';
 import type { SessionStore } from '../auth/session-store.js';
-import type { ResultsSubmissionBody } from '../types.js';
+import type { Building, ResultsSubmissionBody } from '../types.js';
+import type { BuildingCatalog } from '../buildings/catalog.js';
 import { readSession } from '../auth/callback-route.js';
 import { redact } from '../privacy/index.js';
 import {
@@ -76,6 +77,14 @@ export interface ResultsRouteOptions {
    * supply a fake; in production `buildApp` builds one from the TLS pool.
    */
   repository: TestResultsRepository;
+  /**
+   * The CSV-driven building catalog used to resolve and validate the submitted
+   * building `code` server-side. A submission whose `building` is missing or is
+   * not a known code is rejected; on success the building's details are
+   * denormalized onto the persisted row. Injectable so tests can supply a small
+   * fixed catalog; in production `buildApp` passes the catalog loaded at startup.
+   */
+  catalog: BuildingCatalog;
   /**
    * Server-side session store used to resolve the authenticated user (Req 3.5,
    * 5.5). Defaults to the instance decorated onto the app as `sessionStore`
@@ -106,6 +115,25 @@ interface ValidationError {
   error: string;
   message: string;
 }
+
+/**
+ * The normalized, validated submission the handler builds a row from. Unlike
+ * {@link ResultsSubmissionBody} (the raw client input, whose `building` is a
+ * catalog code), this carries the fully RESOLVED {@link Building} record and a
+ * validated numeric `floor`, so the handler can denormalize the building's
+ * details onto the persisted row without re-touching the catalog.
+ */
+export interface ValidatedSubmission
+  extends Omit<ResultsSubmissionBody, 'building' | 'floor'> {
+  /** The resolved building (looked up from the submitted code). */
+  building: Building;
+  /** Validated floor number. */
+  floor: number;
+}
+
+/** Floor bounds: allow basements (negative) up to a tall high-rise. */
+const FLOOR_MIN = -10;
+const FLOOR_MAX = 200;
 
 /** The metric fields that are required and range-checked (Req 3.2). */
 const REQUIRED_METRICS: ReadonlyArray<
@@ -151,18 +179,63 @@ function capLength(v: string | null, max: number): string | null {
 }
 
 /**
- * Validate the client-supplied body server-side and, on success, return a
- * normalized {@link ResultsSubmissionBody}. On failure return a
- * {@link ValidationError} describing the first problem found.
+ * Length caps for the free-text fields that map to unbounded TEXT columns.
  *
- * Only the metric ranges, Location lengths, and ticket pattern are enforced
- * here (Req 2.2, 2.6, 2.7, 3.2). Server-only fields (ip/ua/user) are not part
- * of the body and are added by the caller.
+ * These fields are client-supplied and would otherwise be persisted verbatim up
+ * to the request body limit. The caps bound each field to a size comfortably
+ * larger than any legitimate value while preventing storage abuse via a forged
+ * request (defense in depth alongside the Fastify `bodyLimit`).
+ */
+const TEXT_CAPS = {
+  isp: 255,
+  network_info: 512,
+  os_info: 512,
+  client_log: 4096,
+  // ticket_number maps to VARCHAR(100); cap here so an over-long value is
+  // truncated in code rather than triggering a DB length error (22001) -> 503.
+  ticket_number: 100,
+  // public_ip is a single address token; a full IPv6 is at most 45 chars.
+  public_ip: 45,
+} as const;
+
+/**
+ * Loosely validate that a string looks like an IPv4 or IPv6 address token.
+ *
+ * `public_ip`/`private_ip` are client-supplied (the browser reports them). We
+ * cannot fully trust them, but we can reject values that are clearly not IP
+ * addresses so arbitrary attacker text is not stored in the IP columns. Returns
+ * the trimmed value when it looks like an IP, else `null` (the field is simply
+ * dropped — it never blocks the submission, matching its optional nature).
+ */
+const IPV4_TOKEN = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const IPV6_TOKEN = /^[0-9a-f:]+:[0-9a-f:]*$/i;
+function sanitizeIp(v: string | null): string | null {
+  if (v === null) return null;
+  const s = v.trim();
+  if (s === '') return null;
+  if (IPV4_TOKEN.test(s) || (s.indexOf(':') !== -1 && IPV6_TOKEN.test(s))) {
+    return s.length > TEXT_CAPS.public_ip ? s.slice(0, TEXT_CAPS.public_ip) : s;
+  }
+  return null;
+}
+
+/**
+ * Validate the client-supplied body server-side and, on success, return a
+ * normalized {@link ValidatedSubmission} carrying the resolved building and a
+ * numeric floor. On failure return a {@link ValidationError} describing the
+ * first problem found.
+ *
+ * Enforces metric ranges (Req 3.2), a REQUIRED building selected from the
+ * catalog (the submitted `building` must be a known building code), a REQUIRED
+ * numeric floor, an OPTIONAL room (<= 100 chars), and the ticket pattern
+ * (Req 2.2, 2.6, 2.7). Server-only fields (ip/ua/user) are not part of the body
+ * and are added by the caller.
  */
 export function validateSubmission(
   body: unknown,
   ticketPattern: string | undefined,
-): { ok: true; value: ResultsSubmissionBody } | { ok: false; error: ValidationError } {
+  catalog: BuildingCatalog,
+): { ok: true; value: ValidatedSubmission } | { ok: false; error: ValidationError } {
   if (typeof body !== 'object' || body === null) {
     return {
       ok: false,
@@ -201,17 +274,50 @@ export function validateSubmission(
     }
   }
 
-  // Location length validation (Req 2.2, 2.6) — building and room each <= 100.
-  const building = optionalString(b.building);
-  if (building !== null && !validateLocationField(building)) {
+  // Building is REQUIRED and must be a known catalog code (Req 2.2). The client
+  // submits the building's `code`; resolve it here so we can (a) reject an
+  // unknown/missing building and (b) denormalize its details onto the row.
+  const buildingCode = optionalString(b.building);
+  if (buildingCode === null || buildingCode.trim() === '') {
     return {
       ok: false,
       error: {
-        error: 'invalid_location',
-        message: 'Building must be at most 100 characters.',
+        error: 'invalid_building',
+        message: 'Building is required.',
       },
     };
   }
+  const building = catalog.get(buildingCode.trim());
+  if (building === undefined) {
+    return {
+      ok: false,
+      error: {
+        error: 'invalid_building',
+        message: 'Building is not in the list.',
+      },
+    };
+  }
+
+  // Floor is REQUIRED and must be a finite number within sane bounds. Accept a
+  // numeric string (e.g. "3") since the form submits it as text/number.
+  const floorRaw = b.floor;
+  const floor =
+    typeof floorRaw === 'number'
+      ? floorRaw
+      : typeof floorRaw === 'string' && floorRaw.trim() !== ''
+        ? Number(floorRaw)
+        : NaN;
+  if (!Number.isFinite(floor) || floor < FLOOR_MIN || floor > FLOOR_MAX) {
+    return {
+      ok: false,
+      error: {
+        error: 'invalid_floor',
+        message: `Floor is required and must be a number between ${FLOOR_MIN} and ${FLOOR_MAX}.`,
+      },
+    };
+  }
+
+  // Room is OPTIONAL free text (Req 2.6) — <= 100 chars when provided.
   const room = optionalString(b.room);
   if (room !== null && !validateLocationField(room)) {
     return {
@@ -261,24 +367,29 @@ export function validateSubmission(
           : formatMetric(b.loaded_latency_ul_ms as number, 'latency'),
       packet_loss_pct:
         b.packet_loss_pct == null ? null : formatMetric(b.packet_loss_pct as number, 'loss'),
-      isp: optionalString(b.isp),
+      // Free-text client fields are length-capped so a forged request cannot
+      // persist arbitrarily large values into the TEXT columns.
+      isp: capLength(optionalString(b.isp), TEXT_CAPS.isp),
       building,
+      floor,
       room,
-      ticket_number: ticket,
-      client_log: optionalString(b.client_log),
+      ticket_number: capLength(ticket, TEXT_CAPS.ticket_number),
+      client_log: capLength(optionalString(b.client_log), TEXT_CAPS.client_log),
       // Browser-captured telemetry (Req 6.2). SSID is user-provided; os_info/
-      // network_info come from the navigator. SSID is capped to VARCHAR(255);
-      // network_info/os_info are TEXT columns so need no length cap. Missing
+      // network_info come from the navigator. Each is length-capped: ssid to the
+      // VARCHAR(255) column, network_info/os_info to a sane TEXT bound. Missing
       // values coerce to null via optionalString.
       ssid: capLength(optionalString(b.ssid), 255),
-      network_info: optionalString(b.network_info),
-      os_info: optionalString(b.os_info),
+      network_info: capLength(optionalString(b.network_info), TEXT_CAPS.network_info),
+      os_info: capLength(optionalString(b.os_info), TEXT_CAPS.os_info),
       // Browser-supplied IP capture (Req 9.3): `public_ip` is the leading IP
       // token from the measurement backend's getIP.php; `private_ip` is an
-      // optional user-entered LAN IP capped to VARCHAR(45). `server_observed_ip`
-      // is NOT trusted from the body — the handler derives it from request.ip.
-      public_ip: optionalString(b.public_ip),
-      private_ip: capLength(optionalString(b.private_ip), 45),
+      // optional user-entered LAN IP. Both are client-supplied, so we validate
+      // they look like IP addresses and drop anything that does not (never
+      // blocking the submission). `server_observed_ip` is NOT trusted from the
+      // body — the handler derives it from request.ip.
+      public_ip: sanitizeIp(optionalString(b.public_ip)),
+      private_ip: sanitizeIp(optionalString(b.private_ip)),
     },
   };
 }
@@ -372,7 +483,7 @@ export const resultsRoutePlugin: FastifyPluginAsync<ResultsRouteOptions> = async
   app: FastifyInstance,
   opts: ResultsRouteOptions,
 ) => {
-  const { repository } = opts;
+  const { repository, catalog } = opts;
   const env = opts.env ?? {};
   const sessionStore: SessionStore | undefined =
     opts.sessionStore ??
@@ -383,7 +494,7 @@ export const resultsRoutePlugin: FastifyPluginAsync<ResultsRouteOptions> = async
 
   app.post('/api/results', async (request, reply) => {
     // 1. Validate the client-supplied body server-side (Req 2.2, 2.6, 2.7, 3.2).
-    const validated = validateSubmission(request.body, ticketPattern);
+    const validated = validateSubmission(request.body, ticketPattern, catalog);
     if (!validated.ok) {
       return reply.code(400).send(validated.error);
     }
@@ -433,7 +544,17 @@ export const resultsRoutePlugin: FastifyPluginAsync<ResultsRouteOptions> = async
       loaded_latency_ul_ms: submission.loaded_latency_ul_ms,
       packet_loss_pct: submission.packet_loss_pct,
       isp,
-      building: submission.building,
+      // `building` keeps the human-readable Description for trend back-compat;
+      // the resolved building's details are denormalized alongside it.
+      building: submission.building.description,
+      floor: submission.floor,
+      building_code: submission.building.code,
+      building_description: submission.building.description,
+      building_address1: submission.building.address1 || null,
+      building_city: submission.building.city || null,
+      building_state: submission.building.state || null,
+      building_zip: submission.building.zip || null,
+      building_abbreviation: submission.building.abbreviation || null,
       room: submission.room,
       ticket_number: submission.ticket_number,
       client_log: clientLog,

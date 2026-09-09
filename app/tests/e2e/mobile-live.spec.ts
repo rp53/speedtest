@@ -53,12 +53,8 @@ async function box(locator: Locator) {
 test.describe('Mobile-viewport Live_Test_View (Req 10.9-10.13)', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(HARNESS_URL);
-    // Acknowledge the data-collection notice so the pre-test Start control is
-    // reachable (the notice modal from pre-test.js gates it).
-    const ack = byTestId(page, 'notice-acknowledge');
-    if (await ack.isVisible().catch(() => false)) {
-      await ack.click();
-    }
+    // The data-collection notice modal has been removed; the pre-test form and
+    // live view are reachable immediately.
     await expect(byTestId(page, 'live-view')).toBeVisible();
   });
 
@@ -188,6 +184,7 @@ test.describe('Mobile-viewport Live_Test_View (Req 10.9-10.13)', () => {
     const targets: Array<{ testid: string; label: string }> = [
       { testid: 'start-button', label: 'Start control' },
       { testid: 'building-input', label: 'Building input' },
+      { testid: 'floor-input', label: 'Floor input' },
       { testid: 'room-input', label: 'Room input' },
     ];
 

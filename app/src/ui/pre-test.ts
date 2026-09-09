@@ -96,17 +96,22 @@ export const LOCATION_MAX_LENGTH = 100;
  * (Req 2.5); a non-empty ticket must match the pattern (Req 2.7).
  */
 export interface PreTestState {
-  /** Whether the data-collection notice has been acknowledged (Req 9.2). */
-  noticeAcknowledged: boolean;
-  /** Building identifier as entered (may be empty). */
-  building: string;
-  /** Room identifier as entered (may be empty). */
-  room: string;
-  /** Ticket number as entered (may be empty). */
-  ticket: string;
   /**
-   * Configured Ticket_Number format. When omitted or empty, no ticket-format
-   * constraint is applied (any non-empty ticket is accepted).
+   * Selected building CODE (the CSV "Property" identifier). Building is
+   * REQUIRED and must be chosen from the catalog; an empty value blocks Start.
+   */
+  building: string;
+  /**
+   * Floor as entered (the raw string from the number input). REQUIRED and must
+   * be a finite number within [{@link FLOOR_MIN}, {@link FLOOR_MAX}].
+   */
+  floor: string;
+  /** Room identifier as entered (OPTIONAL; may be empty). */
+  room: string;
+  /**
+   * Configured Ticket_Number format. Retained for {@link isTicketValid}
+   * (ticket is no longer collected in the pre-test UI, so it does not gate
+   * Start), but kept so the validator stays available to other callers.
    */
   ticketPattern?: string | RegExp | undefined;
   /** Configured authentication mode (Req 5.8, 5.9). */
@@ -116,24 +121,45 @@ export interface PreTestState {
 }
 
 /**
- * Validate a building identifier client-side (Req 2.2, 2.6).
- *
- * Mirrors the server-side {@link validateLocationField}: accepted iff the
- * length is at most {@link LOCATION_MAX_LENGTH}. An empty value is valid
- * (Location is optional — Req 2.5).
- *
- * @param building The building identifier as entered.
- * @returns `true` iff `building.length <= 100`.
+ * Floor bounds, mirroring the server-side results-route validator. Allows a
+ * basement (negative) up through a tall high-rise.
  */
-export function isBuildingValid(building: string): boolean {
-  return validateLocationField(building);
+export const FLOOR_MIN = -10;
+export const FLOOR_MAX = 200;
+
+/**
+ * Whether a building has been selected (Req 2.2). Building is REQUIRED: accepted
+ * iff a non-empty building code is present. The server independently verifies
+ * the code exists in the catalog.
+ *
+ * @param building The selected building code.
+ * @returns `true` iff a non-empty code was selected.
+ */
+export function isBuildingSelected(building: string): boolean {
+  return typeof building === 'string' && building.trim() !== '';
 }
 
 /**
- * Validate a room identifier client-side (Req 2.2, 2.6).
+ * Whether the entered floor is a valid number (Req 2.2). Floor is REQUIRED:
+ * accepted iff the value is a finite number within [{@link FLOOR_MIN},
+ * {@link FLOOR_MAX}]. Mirrors the server-side floor validation.
  *
- * Mirrors the server-side {@link validateLocationField}: accepted iff the
- * length is at most {@link LOCATION_MAX_LENGTH}. An empty value is valid.
+ * @param floor The floor value as entered (string from the number input).
+ * @returns `true` iff `floor` parses to a finite number in range.
+ */
+export function isFloorValid(floor: string): boolean {
+  const s = String(floor ?? '').trim();
+  if (s === '') return false;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= FLOOR_MIN && n <= FLOOR_MAX;
+}
+
+/**
+ * Validate an optional room identifier client-side (Req 2.6).
+ *
+ * Room is OPTIONAL: an empty value is valid. When provided it must be at most
+ * {@link LOCATION_MAX_LENGTH} characters, mirroring the server-side
+ * {@link validateLocationField}.
  *
  * @param room The room identifier as entered.
  * @returns `true` iff `room.length <= 100`.
@@ -172,17 +198,16 @@ export function isTicketValid(
  * blocker and Task 14.2 can decide whether Start is enabled.
  */
 export type StartBlocker =
-  | 'notice-not-acknowledged'
-  | 'building-too-long'
+  | 'building-required'
+  | 'floor-required'
   | 'room-too-long'
-  | 'ticket-format'
   | 'auth-required';
 
 /**
  * Enumerate every reason Start is currently blocked, in a stable order.
  *
  * An empty array means all gates pass and Start may proceed. The order is
- * deterministic (notice → building → room → ticket → auth) so callers can rely
+ * deterministic (building → floor → room → auth) so callers can rely
  * on it for message ordering. This is the field-level companion to
  * {@link canProceedToStart}: the latter is `blockers.length === 0`.
  *
@@ -192,17 +217,14 @@ export type StartBlocker =
 export function describeStartBlockers(state: PreTestState): StartBlocker[] {
   const blockers: StartBlocker[] = [];
 
-  if (!state.noticeAcknowledged) {
-    blockers.push('notice-not-acknowledged');
+  if (!isBuildingSelected(state.building)) {
+    blockers.push('building-required');
   }
-  if (!isBuildingValid(state.building)) {
-    blockers.push('building-too-long');
+  if (!isFloorValid(state.floor)) {
+    blockers.push('floor-required');
   }
   if (!isRoomValid(state.room)) {
     blockers.push('room-too-long');
-  }
-  if (!isTicketValid(state.ticket, state.ticketPattern)) {
-    blockers.push('ticket-format');
   }
   if (!canStartTest(state.authMode, state.isAuthenticated)) {
     blockers.push('auth-required');
@@ -214,9 +236,9 @@ export function describeStartBlockers(state: PreTestState): StartBlocker[] {
 /**
  * Decide whether the pre-test flow may proceed to Start.
  *
- * Start is allowed **iff all three gates pass**:
- *  - the data-collection notice is acknowledged (Req 9.2);
- *  - building, room, and ticket are all valid (Req 2.2, 2.6, 2.7);
+ * Start is allowed **iff all gates pass**:
+ *  - a building is selected and the floor is a valid number (both REQUIRED),
+ *    and the optional room is within length (Req 2.2, 2.6);
  *  - the auth affordance is satisfied for the mode via {@link canStartTest}
  *    (Req 5.8) — `'optional'` mode always satisfies it; `'required'` mode
  *    requires an authenticated session.

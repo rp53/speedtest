@@ -97,6 +97,19 @@ function coerceField(value: unknown): string | null {
 }
 
 /**
+ * Length caps mirroring the DB column widths / the results route, so an
+ * over-long agent-supplied value is truncated in code rather than triggering a
+ * Postgres length error (22001). `ssid` is VARCHAR(255); network_info/os_info
+ * are TEXT but bounded to a sane size to prevent storage abuse.
+ */
+const AGENT_TEXT_CAPS = { ssid: 255, network_info: 512, os_info: 512 } as const;
+
+/** Truncate `v` to at most `max` characters. */
+function cap(v: string, max: number): string {
+  return v.length > max ? v.slice(0, max) : v;
+}
+
+/**
  * Validate the client-supplied body minimally and, on success, return the
  * normalized telemetry. On failure return `null` (the caller replies 400).
  */
@@ -112,7 +125,13 @@ export function validateAgentTelemetry(body: unknown): ValidatedTelemetry | null
   const os_info = coerceField(b.os_info);
   if (ssid === null || network_info === null || os_info === null) return null;
 
-  return { test_result_id: id, ssid, network_info, os_info };
+  // Cap each field so an over-long value cannot overflow its DB column.
+  return {
+    test_result_id: id,
+    ssid: cap(ssid, AGENT_TEXT_CAPS.ssid),
+    network_info: cap(network_info, AGENT_TEXT_CAPS.network_info),
+    os_info: cap(os_info, AGENT_TEXT_CAPS.os_info),
+  };
 }
 
 /**
@@ -137,12 +156,23 @@ export const agentTelemetryRoutePlugin: FastifyPluginAsync<
 
     // 2. Update the target row. `false` means the id does not exist, so no
     //    store change occurred (Req 6.5); `true` means the row was updated
-    //    with the exact fields, including empty strings (Req 6.4).
-    const updated = await repository.updateAgentTelemetry(telemetry.test_result_id, {
-      ssid: telemetry.ssid,
-      network_info: telemetry.network_info,
-      os_info: telemetry.os_info,
-    });
+    //    with the exact fields, including empty strings (Req 6.4). A DB failure
+    //    is caught and returned as a clean 503 so no internal error detail
+    //    leaks to the caller.
+    let updated: boolean;
+    try {
+      updated = await repository.updateAgentTelemetry(telemetry.test_result_id, {
+        ssid: telemetry.ssid,
+        network_info: telemetry.network_info,
+        os_info: telemetry.os_info,
+      });
+    } catch (error) {
+      app.log.error(
+        { err: error },
+        'agent_telemetry_not_stored: failed to update Test_Result telemetry',
+      );
+      return reply.code(503).send({ error: 'telemetry_not_stored' });
+    }
 
     if (!updated) {
       return reply.code(404).send({ error: 'test_result_not_found' });

@@ -32,6 +32,22 @@ import type {
   InsertTestResult,
   TestResultsRepository,
 } from '../db/testResults.js';
+import { createBuildingCatalog, type BuildingCatalog } from '../buildings/catalog.js';
+
+/** A small fixed catalog so a valid submission can resolve its building. */
+function testCatalog(): BuildingCatalog {
+  return createBuildingCatalog([
+    {
+      code: '716',
+      description: 'DERRICK HALL',
+      address1: '105 PICKARD ST',
+      city: 'SAN MARCOS',
+      state: 'TX',
+      zip: '78666',
+      abbreviation: 'DERR',
+    },
+  ]);
+}
 
 /**
  * A repository whose `insertTestResult` always rejects with `error`, recording
@@ -81,7 +97,8 @@ function validPayload(): Record<string, unknown> {
     loaded_latency_ul_ms: 41,
     packet_loss_pct: 1.2,
     isp: 'TXST-NET',
-    building: 'Derrick',
+    building: '716',
+    floor: 2,
     room: '210',
     ticket_number: 'INC-1001',
     client_log: 'engine log',
@@ -104,7 +121,7 @@ describe('Task 9.4: POST /api/results end-to-end persistence failure (Req 3.6)',
       code: '40001',
     });
     const repo = rejectingRepository(dbError);
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
     const errorSpy = vi.spyOn(app.log, 'error');
 
     const res = await app.inject({
@@ -157,7 +174,7 @@ describe('Task 9.4: POST /api/results encrypted-transmission failure (Req 9.4)',
       { code: 'ECONNREFUSED' },
     );
     const repo = rejectingRepository(connError);
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
     const errorSpy = vi.spyOn(app.log, 'error');
 
     const res = await app.inject({
@@ -193,7 +210,7 @@ describe('Task 9.4: POST /api/results encrypted-transmission failure (Req 9.4)',
     // isTransmissionFailure classifies it via the message marker fallback.
     const sslError = new Error('The server does not support SSL connections');
     const repo = rejectingRepository(sslError);
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
     const errorSpy = vi.spyOn(app.log, 'error');
 
     const res = await app.inject({

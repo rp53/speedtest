@@ -85,9 +85,22 @@ export interface ResultsSubmissionBody {
   packet_loss_pct: number | null;
   /** Client ISP, if available from the measurement backend; else null. */
   isp: string | null;
-  /** Building identifier (<= 100 chars); null if not provided. */
-  building: string | null;
-  /** Room identifier (<= 100 chars); null if not provided. */
+  /**
+   * Building selection from the CSV-driven catalog. The client submits the
+   * building's `code` (the CSV "Property" identifier, e.g. "816"); the server
+   * resolves it against the catalog, rejects an unknown code, and denormalizes
+   * the building's details onto the persisted row (see the `building_*` fields
+   * on {@link TestResultRow}). Building selection is REQUIRED, so this is a
+   * non-empty string on a valid submission.
+   */
+  building: string;
+  /**
+   * Floor number entered by the user. REQUIRED and validated as a number
+   * server-side (integers or a decimal such as a mezzanine like 1.5; a basement
+   * may be negative). Stored in the numeric `floor` column.
+   */
+  floor: number;
+  /** Room identifier (<= 100 chars); OPTIONAL — null if not provided. */
   room: string | null;
   /** Support ticket number; null if not provided. */
   ticket_number: string | null;
@@ -124,11 +137,36 @@ export interface ResultsSubmissionBody {
  * Includes server-derived fields (id, timestamp, ip, ua), authenticated user
  * attributes, and agent-supplied telemetry (filled later, nullable).
  */
-export interface TestResultRow extends ResultsSubmissionBody {
+export interface TestResultRow extends Omit<ResultsSubmissionBody, 'building' | 'floor'> {
   /** Primary key. */
   id: number;
   /** UTC timestamp with second precision. */
   timestamp: Date;
+  /**
+   * Stored building name: the resolved building Description (friendly name),
+   * written for backward compatibility with the trend aggregation
+   * (`GROUP BY building`) and the `idx_test_results_building_ts` index. Null on
+   * legacy rows created before a building was captured. NOTE: this differs from
+   * the submission body's `building`, which carries the building *code*; the
+   * server maps code -> Description before persisting.
+   */
+  building: string | null;
+  /** User-entered floor as a number; null on legacy rows. */
+  floor: number | null;
+  /** CSV "Property" code the user selected; null on legacy rows. */
+  building_code: string | null;
+  /** Resolved building Description (friendly name); mirrors `building`. */
+  building_description: string | null;
+  /** Resolved building street address (CSV "Address 1"); null if unavailable. */
+  building_address1: string | null;
+  /** Resolved building city; null if unavailable. */
+  building_city: string | null;
+  /** Resolved building state; null if unavailable. */
+  building_state: string | null;
+  /** Resolved building zip code (textual); null if unavailable. */
+  building_zip: string | null;
+  /** Resolved building abbreviation (may be empty); null if unavailable. */
+  building_abbreviation: string | null;
   /** Client IP address (redacted when enabled); server-derived. */
   ip: string | null;
   /** User agent; server-derived. */
@@ -197,3 +235,28 @@ export interface TrendRow {
 
 /** Responsive layout selection (Req 10.9, Property 25). */
 export type Layout = 'mobile' | 'tablet' | 'desktop';
+
+/**
+ * A single building from the CSV-driven catalog (app/public/data/buildings.csv).
+ *
+ * `code` is the CSV "Property" identifier (a stable numeric string such as
+ * "816"); it is what the pre-test form submits and what the server uses to look
+ * the building up. The remaining fields are the denormalized detail captured on
+ * each Test_Result. `abbreviation` may be empty for some buildings.
+ */
+export interface Building {
+  /** CSV "Property" — the stable identifier the form submits. */
+  code: string;
+  /** Friendly name shown to the user (CSV "Description"). */
+  description: string;
+  /** Street address (CSV "Address 1"); empty string when the CSV omits it. */
+  address1: string;
+  /** City (CSV "City"). */
+  city: string;
+  /** State (CSV "State"). */
+  state: string;
+  /** Zip code (CSV "Zip Code"), kept as a string to preserve leading zeros. */
+  zip: string;
+  /** Short abbreviation (CSV "Abbreviation"); empty string when not assigned. */
+  abbreviation: string;
+}

@@ -104,10 +104,10 @@ async function runToCompletion(
   await page.goto(HARNESS_PATH);
   await page.waitForFunction(() => (window as any).__harnessReady === true);
 
-  // Emit pre-test Location/Ticket, then drive the fake engine to completion.
+  // Emit pre-test Building(code)/Floor/Room, then drive the fake engine to done.
   await page.evaluate((status) => {
     const h = (window as any).__harness;
-    h.startPretest({ building: 'Alkek Library', room: '250', ticket: 'INC-1001' });
+    h.startPretest({ building: '816', floor: 2, room: '250', ticket: 'INC-1001' });
     h.complete(status);
   }, FINAL_STATUS);
 
@@ -201,7 +201,10 @@ test.describe('No-agent, browser-only operation (Req 6.8, 6.2)', () => {
     // Browser measurements are mapped from the engine tick.
     expect(submittedBody.dl_mbps).toBeCloseTo(942.37, 2);
     expect(submittedBody.ul_mbps).toBeCloseTo(512.08, 2);
-    expect(submittedBody.building).toBe('Alkek Library');
+    // building carries the selected CODE; floor is numeric; room optional.
+    expect(submittedBody.building).toBe('816');
+    expect(submittedBody.floor).toBe(2);
+    expect(submittedBody.room).toBe('250');
     expect(submittedBody.ticket_number).toBe('INC-1001');
 
     // The completion view surfaces NO downloadable-agent affordance: the link

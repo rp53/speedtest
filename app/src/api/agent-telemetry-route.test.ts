@@ -175,4 +175,63 @@ describe('POST /api/agent/telemetry (integration via app.inject)', () => {
     expect(res.json()).toEqual({ error: 'invalid_body' });
     expect(repo.calls).toHaveLength(0);
   });
+
+  it('rejects a zero/negative/non-integer id -> 400 and no store change', async () => {
+    const repo = fakeAgentRepo(new Set([1]));
+    app = await buildApp({ agentTelemetryRepository: repo });
+
+    for (const id of [0, -5, 1.5, '0', 'abc', '1e9999']) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/agent/telemetry',
+        payload: { test_result_id: id, ssid: 'a', network_info: 'b', os_info: 'c' },
+      });
+      expect(res.statusCode, `id=${String(id)}`).toBe(400);
+    }
+    expect(repo.calls).toHaveLength(0);
+  });
+
+  it('caps over-long telemetry fields before the DAL is called', async () => {
+    const repo = fakeAgentRepo(new Set([42]));
+    app = await buildApp({ agentTelemetryRepository: repo });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/agent/telemetry',
+      payload: {
+        test_result_id: 42,
+        ssid: 'S'.repeat(1000),
+        network_info: 'N'.repeat(2000),
+        os_info: 'O'.repeat(2000),
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const call = repo.calls[0]!;
+    expect(call.telemetry.ssid.length).toBe(255);
+    expect(call.telemetry.network_info.length).toBe(512);
+    expect(call.telemetry.os_info.length).toBe(512);
+  });
+
+  it('returns 503 (not a leaking 500) when the DAL update fails', async () => {
+    const repo: AgentTelemetryRepository = {
+      async updateAgentTelemetry() {
+        throw Object.assign(new Error('value too long for type character varying(255)'), {
+          code: '22001',
+        });
+      },
+    };
+    app = await buildApp({ agentTelemetryRepository: repo });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/agent/telemetry',
+      payload: { test_result_id: 42, ssid: 'a', network_info: 'b', os_info: 'c' },
+    });
+
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: 'telemetry_not_stored' });
+    // No internal error detail leaks into the response.
+    expect(JSON.stringify(res.json())).not.toContain('character varying');
+  });
 });

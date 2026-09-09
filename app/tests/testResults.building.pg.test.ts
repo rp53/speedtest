@@ -53,6 +53,14 @@ const ADD_IP_MIGRATION_PATH = join(
   'migrations',
   '002_add_ip_columns.sql',
 );
+const ADD_BUILDING_MIGRATION_PATH = join(
+  __dirname,
+  '..',
+  'src',
+  'db',
+  'migrations',
+  '003_add_building_details_and_floor.sql',
+);
 
 /**
  * Detect whether a usable Docker daemon is reachable. Testcontainers cannot run
@@ -174,6 +182,7 @@ describe.skipIf(!dockerAvailable)(
       const ddl = readFileSync(MIGRATION_PATH, 'utf8');
       await client.query(ddl);
       await client.query(readFileSync(ADD_IP_MIGRATION_PATH, 'utf8'));
+      await client.query(readFileSync(ADD_BUILDING_MIGRATION_PATH, 'utf8'));
     });
 
     afterAll(async () => {

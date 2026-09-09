@@ -20,6 +20,7 @@ export {
   resultsRoutePlugin,
   validateSubmission,
   type ResultsRouteOptions,
+  type ValidatedSubmission,
 } from './results-route.js';
 
 // Task 10.2 — the `GET /api/trends` Fastify plugin (Req 4.1, 4.5, 4.7).
@@ -43,3 +44,10 @@ export {
   agentDownloadRoutePlugin,
   type AgentDownloadRouteOptions,
 } from './agent-download-route.js';
+
+// Building catalog — the `GET /api/buildings` Fastify plugin (CSV-driven list).
+export {
+  buildingsRoutePlugin,
+  type BuildingsRouteOptions,
+  type BuildingsResponse,
+} from './buildings-route.js';

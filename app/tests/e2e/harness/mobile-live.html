@@ -17,8 +17,8 @@
           mobile-first media queries (single-column stacking, no overflow,
           responsive tech-panel grid, >=44x44 touch targets) actually apply;
         - the SHIPPING pre-test.js, mounted onto #app, so the Start control and
-          the Building / Room / Ticket inputs are the real DOM with the real
-          .pretest-input / .pretest-start touch-target sizing (Req 10.12);
+          the Building (select) / Floor / Room inputs are the real DOM with the
+          real .pretest-input / .pretest-start touch-target sizing (Req 10.12);
         - the Live_Test_View DOM using the class names responsive.css targets
           (.live-view > .phase-stepper / .latency-ring / .dl-panel / .ul-panel /
           .live-chart / .tech-panel) so the single-column order rules apply,
@@ -95,9 +95,10 @@
   </head>
   <body>
     <!--
-      #app hosts the shipping pre-test flow. data-pretest=true triggers
-      pre-test.js's DOMContentLoaded mount; optional auth mode + no ticket
-      pattern keeps Start reachable once the notice is acknowledged.
+      #app hosts the shipping pre-test flow. data-buildings pre-seeds the
+      Building dropdown so no network fetch is needed. data-pretest=true triggers
+      pre-test.js's DOMContentLoaded mount; optional auth mode keeps Start
+      reachable once a building and floor are chosen.
     -->
     <main>
       <div
@@ -105,6 +106,7 @@
         data-pretest="true"
         data-auth-mode="optional"
         data-authenticated="false"
+        data-buildings='[{"code":"816","description":"ALBERT B. ALKEK LIBRARY","abbreviation":"ALK"},{"code":"507","description":"COMAL","abbreviation":"CMAL"}]'
       ></div>
 
       <!--

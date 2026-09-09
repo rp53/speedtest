@@ -9,6 +9,22 @@ import type {
   TestResultsRepository,
 } from '../db/testResults.js';
 import { AGENT_DOWNLOAD_PATH, AGENT_DOWNLOAD_FILENAME } from '../agent/download.js';
+import { createBuildingCatalog, type BuildingCatalog } from '../buildings/catalog.js';
+
+/** A small fixed catalog so the browser-only submission resolves its building. */
+function testCatalog(): BuildingCatalog {
+  return createBuildingCatalog([
+    {
+      code: '507',
+      description: 'COMAL',
+      address1: '630 N LBJ ST',
+      city: 'SAN MARCOS',
+      state: 'TX',
+      zip: '78666',
+      abbreviation: 'CMAL',
+    },
+  ]);
+}
 
 /**
  * A fake repository that records the inserted row and returns a fixed id, so
@@ -49,7 +65,8 @@ function browserOnlyBody(): Record<string, unknown> {
     loaded_latency_ul_ms: 30,
     packet_loss_pct: 0.5,
     isp: 'TXST-NET',
-    building: 'Comal',
+    building: '507',
+    floor: 1,
     room: '101',
     ticket_number: 'INC-42',
     client_log: 'client log line',
@@ -122,7 +139,7 @@ describe('browser-only operation (Task 16.4, Req 6.8)', () => {
   it('persists a Test_Result with null agent fields when no agent runs and returns 201', async () => {
     const repo = fakeRepo(888);
     // No agent involved anywhere: a plain results submission.
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
 
     const res = await app.inject({
       method: 'POST',

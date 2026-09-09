@@ -208,7 +208,13 @@
       loaded_latency_ul_ms: numOrNull(status.loadedLatencyUl),
       packet_loss_pct: numOrNull(status.packetLoss),
       isp: strOrNull(status.clientIsp),
-      building: strOrNull(meta.building),
+      // building carries the selected building CODE (the server resolves it to
+      // the building's details). floor is a number. room is optional.
+      building: meta.building != null ? String(meta.building) : '',
+      floor:
+        meta.floor === null || meta.floor === undefined || meta.floor === ''
+          ? null
+          : Number(meta.floor),
       room: strOrNull(meta.room),
       ticket_number: strOrNull(meta.ticket),
       ssid: strOrNull(meta.ssid),
@@ -421,7 +427,7 @@
    *
    * Options:
    *   metaSource  — an EventTarget that emits `pretest:start` with
-   *                 detail { building, room, ticket, ssid } (default: document).
+   *                 detail { building, floor, room, ticket, ssid } (default: document).
    *   baseUrl     — portal base URL for the results POST ('' = origin-relative).
    *   fetchImpl   — override fetch (testing).
    *
@@ -442,6 +448,7 @@
 
     var metadata = {
       building: null,
+      floor: null,
       room: null,
       ticket: null,
       ssid: null,
@@ -458,6 +465,7 @@
         var d = (e && e.detail) || {};
         metadata = {
           building: d.building != null ? d.building : null,
+          floor: d.floor != null ? d.floor : null,
           room: d.room != null ? d.room : null,
           ticket: d.ticket != null ? d.ticket : null,
           ssid: d.ssid != null ? d.ssid : null,

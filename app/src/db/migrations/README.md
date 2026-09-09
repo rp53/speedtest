@@ -4,12 +4,13 @@ SQL migrations for the TXST Speedtest Portal `Results_Database` (Amazon RDS for
 PostgreSQL). Files are named `NNN_description.sql` and applied in ascending
 numeric order.
 
-Apply order: files run in ascending numeric order — `001` then `002`.
+Apply order: files run in ascending numeric order — `001`, `002`, then `003`.
 
 | Migration | Description |
 | --- | --- |
 | `001_create_test_results.sql` | Creates the `test_results` table (typed NUMERIC metrics; discrete `building`/`room`/`ticket_number`; nullable identity, agent, and log fields) plus the `idx_test_results_building_ts` and `idx_test_results_ts` indexes. |
 | `002_add_ip_columns.sql` | Additive, idempotent (`ADD COLUMN IF NOT EXISTS`). Adds three nullable IP columns: `public_ip TEXT` (client public IP from `getIP.php`), `private_ip VARCHAR(45)` (optional user-provided LAN IP), and `server_observed_ip TEXT` (mirrors `request.ip`; the existing `ip` column is kept as-is). All are redacted when `REDACT_IP_ADDRESSES=true`. No new grants are needed — the columns inherit the table's existing DML privileges. |
+| `003_add_building_details_and_floor.sql` | Additive, idempotent (`ADD COLUMN IF NOT EXISTS`). Supports the CSV-driven Building selection (required), numeric `floor` (required), and optional `room`. Adds `floor NUMERIC(6,1)` and the denormalized building detail columns resolved server-side from `app/public/data/buildings.csv`: `building_code VARCHAR(32)`, `building_description TEXT`, `building_address1 TEXT`, `building_city VARCHAR(100)`, `building_state VARCHAR(50)`, `building_zip VARCHAR(20)`, `building_abbreviation VARCHAR(50)`. All nullable (existing rows keep NULLs). The existing `building` column is retained and continues to hold the building Description for trend aggregation. No new grants are needed — the columns inherit the table's existing DML privileges. |
 
 ## Privilege separation (least privilege)
 

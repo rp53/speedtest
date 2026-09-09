@@ -8,6 +8,34 @@ import type {
 import type { SessionStore, SessionRecord } from '../auth/session-store.js';
 import { SESSION_COOKIE_NAME } from '../auth/callback-route.js';
 import { validateSubmission, isTransmissionFailure } from './results-route.js';
+import { createBuildingCatalog, type BuildingCatalog } from '../buildings/catalog.js';
+
+/**
+ * A small fixed building catalog for tests. Building `816` resolves to ALKEK
+ * with full details so we can assert the denormalized columns; `507` is COMAL.
+ */
+function testCatalog(): BuildingCatalog {
+  return createBuildingCatalog([
+    {
+      code: '816',
+      description: 'ALBERT B. ALKEK LIBRARY',
+      address1: '701 N GUADALUPE ST',
+      city: 'SAN MARCOS',
+      state: 'TX',
+      zip: '78666',
+      abbreviation: 'ALK',
+    },
+    {
+      code: '507',
+      description: 'COMAL',
+      address1: '630 N LBJ ST',
+      city: 'SAN MARCOS',
+      state: 'TX',
+      zip: '78666',
+      abbreviation: 'CMAL',
+    },
+  ]);
+}
 
 /**
  * A fake repository that records the inserted row and returns a fixed id, so
@@ -90,7 +118,10 @@ function validBody(): Record<string, unknown> {
     loaded_latency_ul_ms: 30,
     packet_loss_pct: 0.5,
     isp: 'TXST-NET',
-    building: 'Comal',
+    // building is the catalog CODE (required); floor is a number (required);
+    // room is optional free text.
+    building: '507',
+    floor: 1,
     room: '101',
     ticket_number: 'INC-42',
     client_log: 'client log line',
@@ -98,46 +129,82 @@ function validBody(): Record<string, unknown> {
 }
 
 describe('validateSubmission (server-side validation seam)', () => {
-  it('accepts a valid body and normalizes/rounds metric values', () => {
-    const res = validateSubmission(validBody(), undefined);
+  const catalog = testCatalog();
+
+  it('accepts a valid body, resolves the building, and normalizes metrics', () => {
+    const res = validateSubmission(validBody(), undefined, catalog);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.value.dl_mbps).toBe(250.5);
-      expect(res.value.building).toBe('Comal');
+      // building resolves to the full catalog record; floor is numeric.
+      expect(res.value.building.code).toBe('507');
+      expect(res.value.building.description).toBe('COMAL');
+      expect(res.value.floor).toBe(1);
       expect(res.value.ticket_number).toBe('INC-42');
     }
   });
 
-  it('rejects a building longer than 100 characters', () => {
-    const body = { ...validBody(), building: 'x'.repeat(101) };
-    const res = validateSubmission(body, undefined);
+  it('rejects a missing building', () => {
+    const body = { ...validBody() };
+    delete body.building;
+    const res = validateSubmission(body, undefined, catalog);
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error.error).toBe('invalid_location');
+    if (!res.ok) expect(res.error.error).toBe('invalid_building');
+  });
+
+  it('rejects a building code not in the catalog', () => {
+    const body = { ...validBody(), building: '999999' };
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.error).toBe('invalid_building');
+  });
+
+  it('rejects a missing floor', () => {
+    const body = { ...validBody() };
+    delete body.floor;
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.error).toBe('invalid_floor');
+  });
+
+  it('rejects a non-numeric floor', () => {
+    const body = { ...validBody(), floor: 'ground' };
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error.error).toBe('invalid_floor');
   });
 
   it('rejects a room longer than 100 characters', () => {
     const body = { ...validBody(), room: 'y'.repeat(101) };
-    const res = validateSubmission(body, undefined);
+    const res = validateSubmission(body, undefined, catalog);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error.error).toBe('invalid_location');
   });
 
+  it('accepts an omitted optional room', () => {
+    const body = { ...validBody() };
+    delete body.room;
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.value.room).toBeNull();
+  });
+
   it('rejects a ticket that does not match the configured pattern', () => {
     const body = { ...validBody(), ticket_number: 'nope' };
-    const res = validateSubmission(body, '^INC-\\d+$');
+    const res = validateSubmission(body, '^INC-\\d+$', catalog);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error.error).toBe('invalid_ticket');
   });
 
   it('accepts any ticket when no pattern is configured', () => {
     const body = { ...validBody(), ticket_number: 'anything-goes' };
-    const res = validateSubmission(body, undefined);
+    const res = validateSubmission(body, undefined, catalog);
     expect(res.ok).toBe(true);
   });
 
   it('rejects a required metric out of range', () => {
     const body = { ...validBody(), dl_mbps: -1 };
-    const res = validateSubmission(body, undefined);
+    const res = validateSubmission(body, undefined, catalog);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error.error).toBe('invalid_metric');
   });
@@ -149,7 +216,7 @@ describe('validateSubmission (server-side validation seam)', () => {
       network_info: 'Wi-Fi',
       os_info: 'Windows 11',
     };
-    const res = validateSubmission(body, undefined);
+    const res = validateSubmission(body, undefined, catalog);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.value.ssid).toHaveLength(255);
@@ -159,7 +226,7 @@ describe('validateSubmission (server-side validation seam)', () => {
   });
 
   it('coerces missing browser telemetry to null', () => {
-    const res = validateSubmission(validBody(), undefined);
+    const res = validateSubmission(validBody(), undefined, catalog);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.value.ssid).toBeNull();
@@ -176,11 +243,97 @@ describe('validateSubmission (server-side validation seam)', () => {
       loaded_latency_ul_ms: null,
       packet_loss_pct: null,
     };
-    const res = validateSubmission(body, undefined);
+    const res = validateSubmission(body, undefined, catalog);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.value.idle_latency_ms).toBeNull();
       expect(res.value.packet_loss_pct).toBeNull();
+    }
+  });
+});
+
+describe('validateSubmission — input hardening against forged bodies', () => {
+  const catalog = testCatalog();
+
+  it('caps over-long free-text fields (isp/client_log/network_info/os_info)', () => {
+    const body = {
+      ...validBody(),
+      isp: 'I'.repeat(5000),
+      client_log: 'L'.repeat(100000),
+      network_info: 'N'.repeat(5000),
+      os_info: 'O'.repeat(5000),
+    };
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.isp!.length).toBe(255);
+      expect(res.value.client_log!.length).toBe(4096);
+      expect(res.value.network_info!.length).toBe(512);
+      expect(res.value.os_info!.length).toBe(512);
+    }
+  });
+
+  it('caps an over-long ticket_number to 100 chars (no pattern configured)', () => {
+    const body = { ...validBody(), ticket_number: 'T'.repeat(500) };
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.value.ticket_number!.length).toBe(100);
+  });
+
+  it('drops public_ip/private_ip that do not look like IP addresses', () => {
+    const body = {
+      ...validBody(),
+      public_ip: '<script>alert(1)</script>',
+      private_ip: 'not-an-ip ' + 'x'.repeat(500),
+    };
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.public_ip).toBeNull();
+      expect(res.value.private_ip).toBeNull();
+    }
+  });
+
+  it('keeps well-formed public_ip/private_ip (IPv4 and IPv6)', () => {
+    const body = {
+      ...validBody(),
+      public_ip: '203.0.113.9',
+      private_ip: '2001:db8::1',
+    };
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.public_ip).toBe('203.0.113.9');
+      expect(res.value.private_ip).toBe('2001:db8::1');
+    }
+  });
+
+  it('rejects non-number metric types smuggled as strings/objects', () => {
+    for (const dl of ['250', { n: 1 }, true, null, NaN, Infinity, -1]) {
+      const res = validateSubmission({ ...validBody(), dl_mbps: dl }, undefined, catalog);
+      expect(res.ok, `dl_mbps=${String(dl)} should be rejected`).toBe(false);
+    }
+  });
+
+  it('ignores unknown/extra body fields (mass-assignment resistance)', () => {
+    const body = {
+      ...validBody(),
+      id: 999,
+      timestamp: '1999-01-01',
+      building_description: 'HACKED',
+      building_code: '000',
+      server_observed_ip: '9.9.9.9',
+      user_upn: 'attacker@evil.com',
+    };
+    const res = validateSubmission(body, undefined, catalog);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      // building details come from the resolved catalog record, not the body.
+      expect(res.value.building.description).toBe('COMAL');
+      expect(res.value.building.code).toBe('507');
+      // No identity/server fields are carried through the validated value.
+      expect((res.value as Record<string, unknown>).user_upn).toBeUndefined();
+      expect((res.value as Record<string, unknown>).server_observed_ip).toBeUndefined();
     }
   });
 });
@@ -205,7 +358,11 @@ describe('POST /api/results (integration via app.inject)', () => {
       createdAt: Date.now(),
     };
     const sessionStore = fakeSessionStore(sid, session);
-    app = await buildApp({ resultsRepository: repo, sessionStore });
+    app = await buildApp({
+      resultsRepository: repo,
+      sessionStore,
+      buildingCatalog: testCatalog(),
+    });
 
     const res = await app.inject({
       method: 'POST',
@@ -228,9 +385,12 @@ describe('POST /api/results (integration via app.inject)', () => {
     // User attributes come from the session, never the body.
     expect(row.user_upn).toBe('jane@txstate.edu');
     expect(row.user_display_name).toBe('Jane Doe');
-    // Submitted metric/location values are persisted.
+    // Submitted metric values are persisted; building resolves to its
+    // Description (code 507 -> COMAL) with the floor stored numerically.
     expect(row.dl_mbps).toBe(250.5);
-    expect(row.building).toBe('Comal');
+    expect(row.building).toBe('COMAL');
+    expect(row.building_code).toBe('507');
+    expect(row.floor).toBe(1);
     expect(row.ticket_number).toBe('INC-42');
     // Browser telemetry fields default to null when the body omits them.
     expect(row.ssid).toBeNull();
@@ -240,7 +400,7 @@ describe('POST /api/results (integration via app.inject)', () => {
 
   it('persists browser-captured telemetry (ssid/network_info/os_info) when the body includes them', async () => {
     const repo = fakeRepo(778);
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
 
     const res = await app.inject({
       method: 'POST',
@@ -263,7 +423,7 @@ describe('POST /api/results (integration via app.inject)', () => {
 
   it('persists browser-supplied public_ip/private_ip and derives server_observed_ip from the request', async () => {
     const repo = fakeRepo(779);
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
 
     const res = await app.inject({
       method: 'POST',
@@ -293,7 +453,7 @@ describe('POST /api/results (integration via app.inject)', () => {
 
   it('defaults public_ip/private_ip to null when the body omits them', async () => {
     const repo = fakeRepo();
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
 
     const res = await app.inject({
       method: 'POST',
@@ -312,7 +472,7 @@ describe('POST /api/results (integration via app.inject)', () => {
   it('ignores body-supplied user attributes (uses session, or null when none)', async () => {
     const repo = fakeRepo();
     // No session store injected -> unauthenticated optional-mode.
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
 
     const body = {
       ...validBody(),
@@ -340,20 +500,82 @@ describe('POST /api/results (integration via app.inject)', () => {
     expect(row.ip).not.toBe('9.9.9.9');
   });
 
-  it('invalid location length -> 400 with a clear error', async () => {
+  it('unknown building code -> 400 invalid_building and nothing persisted', async () => {
     const repo = fakeRepo();
     const insertSpy = vi.spyOn(repo, 'insertTestResult');
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
 
     const res = await app.inject({
       method: 'POST',
       url: '/api/results',
-      payload: { ...validBody(), building: 'z'.repeat(101) },
+      payload: { ...validBody(), building: '999999' },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('invalid_building');
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it('invalid room length -> 400 invalid_location and nothing persisted', async () => {
+    const repo = fakeRepo();
+    const insertSpy = vi.spyOn(repo, 'insertTestResult');
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/results',
+      payload: { ...validBody(), room: 'z'.repeat(101) },
     });
 
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe('invalid_location');
     expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects an over-sized request body (413) and persists nothing', async () => {
+    const repo = fakeRepo();
+    const insertSpy = vi.spyOn(repo, 'insertTestResult');
+    // Tiny body limit so the test payload exceeds it deterministically.
+    app = await buildApp({
+      resultsRepository: repo,
+      buildingCatalog: testCatalog(),
+      bodyLimit: 512,
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/results',
+      payload: { ...validBody(), client_log: 'x'.repeat(10_000) },
+    });
+
+    // Fastify rejects the body before the handler runs.
+    expect(res.statusCode).toBe(413);
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not trust building details from the body (uses the resolved catalog record)', async () => {
+    const repo = fakeRepo();
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/results',
+      payload: {
+        ...validBody(),
+        building: '507',
+        building_description: 'HACKED',
+        building_city: 'EVILTOWN',
+        building_code: '000',
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const row = repo.last!;
+    // Persisted building details come from the catalog (code 507 = COMAL),
+    // never from the attacker-supplied body fields.
+    expect(row.building).toBe('COMAL');
+    expect(row.building_code).toBe('507');
+    expect(row.building_city).toBe('SAN MARCOS');
   });
 
   it('invalid ticket pattern -> 400 and nothing persisted', async () => {
@@ -362,6 +584,7 @@ describe('POST /api/results (integration via app.inject)', () => {
     app = await buildApp({
       resultsRepository: repo,
       env: { TICKET_PATTERN: '^INC-\\d+$' },
+      buildingCatalog: testCatalog(),
     });
 
     const res = await app.inject({
@@ -380,6 +603,7 @@ describe('POST /api/results (integration via app.inject)', () => {
     app = await buildApp({
       resultsRepository: repo,
       env: { REDACT_IP_ADDRESSES: 'true' },
+      buildingCatalog: testCatalog(),
     });
 
     const res = await app.inject({
@@ -475,7 +699,7 @@ describe('POST /api/results persistence failures (Task 9.2: Req 3.6, 9.4)', () =
       code: '57P01',
     });
     const repo = rejectingRepo(dbError);
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
     const errorSpy = vi.spyOn(app.log, 'error');
 
     const res = await app.inject({
@@ -511,7 +735,7 @@ describe('POST /api/results persistence failures (Task 9.2: Req 3.6, 9.4)', () =
       { code: 'ECONNREFUSED' },
     );
     const repo = rejectingRepo(tlsError);
-    app = await buildApp({ resultsRepository: repo });
+    app = await buildApp({ resultsRepository: repo, buildingCatalog: testCatalog() });
     const errorSpy = vi.spyOn(app.log, 'error');
 
     const res = await app.inject({
